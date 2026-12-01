@@ -1,6 +1,6 @@
 let autoTrimActive=false,autoTrimPreview=null;
 
-function autoTrimRange(e,p){try{const r=window.CutPortion?.bounded(e,p,true);return r?{...r,source:e.id}:null;}catch{return null;}}
+function autoTrimRange(e,p){try{const r=window.CutPortion?.bounded(e,p,true);return r?{...r,source:e.id,width:e.nativePolylineWidth||0}:null;}catch{return null;}}
 
 function startAutoTrim(){if(!scene||busy)return;setTool('auto-trim');autoTrimActive=true;status('Couper au clic : survolez puis cliquez la portion à supprimer · limites détectées automatiquement · Échap quitte.');drawOverlay();}
 
@@ -12,5 +12,5 @@ function startAutoTrim(){if(!scene||busy)return;setTool('auto-trim');autoTrimAct
 
  window.addEventListener('keydown',ev=>{if(autoTrimActive&&ev.key==='Escape'&&!['INPUT','TEXTAREA','SELECT'].includes(ev.target.tagName)){ev.preventDefault();ev.stopImmediatePropagation();setTool('select');}},true);
 
- const set=setTool;setTool=function(...args){autoTrimActive=false;autoTrimPreview=null;return set(...args);};const draw=drawOverlay;drawOverlay=function(){draw();if(!autoTrimActive)return;$('#toolquickbar strong').textContent='Couper au clic';if(!autoTrimPreview||autoTrimPreview.ambiguous)return;oc.save();oc.strokeStyle='#ff6868';oc.lineWidth=4;oc.beginPath();autoTrimPreview.removed.forEach((p,i)=>i?oc.lineTo(...screen(p)):oc.moveTo(...screen(p)));oc.stroke();oc.restore();};})();
+ const set=setTool;setTool=function(...args){autoTrimActive=false;autoTrimPreview=null;return set(...args);};const draw=drawOverlay;drawOverlay=function(){draw();if(!autoTrimActive)return;$('#toolquickbar strong').textContent='Couper au clic';if(!autoTrimPreview||autoTrimPreview.ambiguous)return;oc.save();oc.strokeStyle='#ff6868';oc.lineWidth=Math.max(4,autoTrimPreview.width*view.s);if(autoTrimPreview.width)oc.lineCap='butt';oc.beginPath();autoTrimPreview.removed.forEach((p,i)=>i?oc.lineTo(...screen(p)):oc.moveTo(...screen(p)));oc.stroke();oc.restore();};})();
 

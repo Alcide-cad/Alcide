@@ -8,7 +8,7 @@ from ezdxf import bbox, units
 from ezdxf.math import Matrix44
 from shapely.geometry import Polygon, LineString, Point
 from shapely.ops import polygonize, unary_union
-from allplan_fonds import clean_plan, is_column_base_plate
+from allplan_fonds import clean_plan, is_column_base_plate, restore_arch_layers
 import dwg_export as io
 
 
@@ -204,6 +204,7 @@ def prepare(arch_path, steel_path, ifc=None):
         m.add_lwpolyline([tuple(to_arch.transform((x,y,0)))[:2] for x,y in xy],close=True,dxfattribs={'layer':'PLATINES'})
         for x,y,diam in bolts:
             m.add_circle(to_arch.transform((x,y,0)),diam/(2*af),dxfattribs={'layer':'ANCRAGES'})
+    restore_arch_layers(doc,arch)
     return doc,dict(gaps=gaps,rotation=round(math.degrees(arch_angle-steel_angle),6),plates=len(plates),anchorCounts=dict(Counter(len(b) for _,_,b in plates)),levels=dict(Counter(z for z,_,_ in plates)),anchors=anchors,plateEntities=len(m.query('*[layer=="PLATINES"]')))
 
 

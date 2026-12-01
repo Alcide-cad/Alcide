@@ -1,5 +1,4 @@
 // Global visibility is independent of the search and of grouping checkboxes.
-const layerVisibilityRestore=new Map();
 function allLayerNames(){return [...new Set([...layerData.map(l=>l.name),...[...entities.values()].map(e=>baseLayer(e.layer)?.name||e.layer)])];}
 function changeAllLayerVisibility(show,only=null){
  if(!scene||busy)return;const names=allLayerNames(),wanted=name=>only?only.has(name):show;

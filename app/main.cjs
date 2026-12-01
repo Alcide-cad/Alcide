@@ -168,21 +168,65 @@ async function compareAllplanFiles(docId) {
   await request({cmd:'allplan-compare-discard',previewToken:preview.previewToken},10000).catch(()=>{});
  }
 }
+function allplanAccessErrorMessage(error, reading = false, sourceFiles = []) {
+ const message=error.message;
+ // Engine replies carry the Python exception text without an error code.
+ if (['EACCES','EPERM'].includes(error.code) ||
+     /^(?:EACCES\b|EPERM\b|\[Errno 13\]|\[WinError 5\])/i.test(message)) {
+  const errorPath=error.path || message;
+  const normalized=errorPath.replaceAll('\\','/').toLowerCase();
+  if (reading || sourceFiles.some(file=>normalized.includes(file.replaceAll('\\','/').toLowerCase()))) {
+   return 'Impossible de lire le dossier ou le DWG source';
+  }
+  return 'Impossible d’écrire dans ce dossier';
+ }
+ return message;
+}
 let generatingFunds = false;
 async function generateAllplanFolder(docId) {
  if (generatingFunds) return;
  generatingFunds = true;
+ let accessContext=null;
+ let sourceFiles=[];
  try {
-  const mode=await dialog.showMessageBox(win,{type:'question',message:'Nettoyeur de fond de plans',buttons:['Nettoyer un dossier','Comparer archi et charpente','Annuler'],defaultId:0,cancelId:2,noLink:true});
-  if(mode.response===2)return;
-  if(mode.response===1){await compareAllplanFiles(docId);return;}
+  const mode=await dialog.showMessageBox(win,{type:'question',message:'Nettoyeur de fond de plans',buttons:['Nettoyer un dossier','Nettoyer un seul DWG…','Comparer archi et charpente','Annuler'],defaultId:0,cancelId:3,noLink:true});
+  if(mode.response===3)return;
+  if(mode.response===2){await compareAllplanFiles(docId);return;}
+  const single=mode.response===1;
 
-  const pick = await dialog.showOpenDialog(win, {title:'Choisir le dossier des DWG architecte',defaultPath:sources.has(docId)?path.dirname(sources.get(docId)):lastDialogFolder()||app.getPath('desktop'),properties:['openDirectory']});
+  const currentPath=drawingDiskVersions.get(docId)?.path || sources.get(docId);
+  const currentFolder=currentPath && path.dirname(currentPath);
+  const defaultPath=currentFolder && !internalDialogFolder(currentFolder)
+   ? currentFolder : lastDialogFolder()||app.getPath('desktop');
+  const pick = await dialog.showOpenDialog(win, single
+   ? {title:'Choisir le DWG architecte',defaultPath,properties:['openFile'],filters:[{name:'Dessin DWG',extensions:['dwg']}]}
+   : {title:'Choisir le dossier des DWG architecte',defaultPath,properties:['openDirectory']});
   if (pick.canceled) return;
+  accessContext='read';
+  if (single) {
+   const source=validateFile(pick.filePaths[0],['.dwg']);
+   const choice=await dialog.showMessageBox(win,{type:'question',message:'Orientation du fond',buttons:['Orientation d’origine','Mur principal sur X','Mur principal sur Y','Annuler'],defaultId:0,cancelId:3,noLink:true});
+   if(choice.response===3)return;
+   const {dir,name,base}=path.parse(source);
+   const target=path.join(dir,name+' - nettoyé.dwg');
+   accessContext='write';
+   sourceFiles=[source];
+   try {
+    await fs.promises.lstat(target);
+    throw Error('Une copie nettoyée existe déjà : '+target);
+   } catch(error) {if(error.code!=='ENOENT')throw error;}
+   win.setProgressBar(2);
+   win.webContents.send('allplan-folder-progress',{done:0,total:1,current:base});
+   await request({cmd:'allplan-fond',path:source,target,axis:[null,'X','Y'][choice.response]},600000);
+   win.webContents.send('allplan-folder-progress',{done:1,total:1,current:'Traitement terminé'});
+   await dialog.showMessageBox(win,{message:'Fond nettoyé',detail:target});
+   shell.showItemInFolder(target);
+   return;
+  }
   const folder = pick.filePaths[0];
   const files = (await fs.promises.readdir(folder,{withFileTypes:true})).filter(e=>e.isFile() && /\.dwg$/i.test(e.name)).sort((a,b)=>a.name.localeCompare(b.name));
   if (!files.length) {await dialog.showMessageBox(win,{message:'Ce dossier ne contient aucun DWG.'});return;}
-  const choice = await dialog.showMessageBox(win,{type:'question',message:'Orientation des fonds et des impacts',detail:'Le mur principal du niveau le plus bas sert de référence à tous les étages reconnus.',buttons:['Orientation d’origine','Mur principal sur X','Mur principal sur Y','Annuler'],defaultId:0,cancelId:3,noLink:true});
+  const choice = await dialog.showMessageBox(win,{type:'question',message:'Orientation des fonds et des impacts',detail:'La longueur du bâtiment au niveau le plus bas sert de référence à tous les étages reconnus.',buttons:['Orientation d’origine','Mur principal sur X','Mur principal sur Y','Annuler'],defaultId:0,cancelId:3,noLink:true});
   if (choice.response === 3) return;
   const axis = [null,'X','Y'][choice.response];
   function levelOf(name) {
@@ -192,21 +236,37 @@ async function generateAllplanFolder(docId) {
    return match ? Number(match[1]) : null;
   }
   const levels = files.filter(f=>levelOf(f.name)!==null).sort((a,b)=>levelOf(a.name)-levelOf(b.name));
+  const showProgress = (done, current) => {
+   if (win.isDestroyed()) return;
+   win.setProgressBar(done / files.length);
+   win.webContents.send('allplan-folder-progress', {done,total:files.length,current});
+  };
+  showProgress(0, axis && levels.length ? 'Analyse de l’orientation du plan de référence…' : 'Préparation du dossier de sortie…');
   const reference = axis && levels.length ? await request({cmd:'allplan-orientation',path:path.join(folder,levels[0].name)},600000) : null;
+  accessContext='write';
   const dest = await createAllplanOutputFolder(folder,axis);
   const errors = [];
   for (const [i,file] of files.entries()) {
-   win.setProgressBar(i/files.length);
+   showProgress(i, file.name);
    const level = levelOf(file.name);
    const above = level === null ? [] : files.filter(f=>levelOf(f.name)===level+1);
-   if (level===null && /(?:façades?|facades?|coupes?|topo|plan de masse)/i.test(file.name)) {errors.push(file.name+' — Vue annexe.');continue;}
-   try {await request({cmd:'allplan-fond',axis,reference:level===null?null:reference,path:path.join(folder,file.name),upper:above.length===1 ? path.join(folder,above[0].name) : null,target:path.join(dest,file.name)},600000);}
-   catch (error) {errors.push(file.name+' — '+error.message);}
+   if (level===null && /(?:façades?|facades?|[ée]l[ée]vations?|coupes?|topo|plan de masse)/i.test(file.name)) {errors.push(file.name+' — Vue annexe.');continue;}
+   const source=path.join(folder,file.name);
+   const upper=above.length===1 ? path.join(folder,above[0].name) : null;
+   try {await request({cmd:'allplan-fond',axis,reference:level===null?null:reference,path:source,upper,target:path.join(dest,file.name)},600000);}
+   catch (error) {errors.push(file.name+' — '+allplanAccessErrorMessage(error,false,upper?[source,upper]:[source]));}
   }
+  showProgress(files.length, 'Traitement terminé');
   await dialog.showMessageBox(win,{message:(files.length-errors.length)+' fond(s) généré(s) sur '+files.length,detail:[dest,...errors].join('\n')});
   if (errors.length < files.length) await shell.openPath(dest);
- } catch(error) {await dialog.showMessageBox(win,{type:'error',message:error.message});}
- finally {generatingFunds=false;if(win && !win.isDestroyed()) win.setProgressBar(-1);}
+ } catch(error) {await dialog.showMessageBox(win,{type:'error',message:accessContext ? allplanAccessErrorMessage(error,accessContext==='read',sourceFiles) : error.message});}
+ finally {
+  generatingFunds=false;
+  if (win && !win.isDestroyed()) {
+   win.setProgressBar(-1);
+   win.webContents.send('allplan-folder-progress', null);
+  }
+ }
 }
 ipcMain.handle('generate-allplan-folder', (event, docId) => {
  if (event.sender === win?.webContents) return generateAllplanFolder(docId);
@@ -218,6 +278,7 @@ ipcMain.handle('pdf-preview',(_,file,page)=>request({cmd:'pdf-preview',path:vali
 ipcMain.handle('pdf-import',async(_,data)=>{const source=validateFile(data.path,['.pdf']),dir=path.join(app.getPath('userData'),'pdf-imports',require('crypto').randomUUID()),name=cleanSuggestedName(source).replace(/\.pdf$/i,'')+' - page '+(Number(data.page)+1)+'.dxf',target=path.join(dir,name);const result=await request({cmd:'pdf-import',path:source,target,page:data.page,scale:data.scale,unit:data.unit,includeHidden:data.includeHidden});rememberDialogFolder(source);return {...result,source};});
 async function readScene(r){if(!r.sceneFile)return r;const t=performance.now();const data=await fs.promises.readFile(r.sceneFile);return {sceneGzip:data.toString('base64'),cacheHit:r.cacheHit,docId:r.docId,openSeconds:r.openSeconds,loadTimings:r.loadTimings,transferSeconds:(performance.now()-t)/1000};}
 ipcMain.handle('open-drawing',async(_,p,docId)=>{p=validateFile(p,['.dwg','.dxf']);const hash=await drawingDiskHash(p);const r=await request({cmd:'open',path:p,docId},openTimeout(p),docId);sources.set(docId,p);drawingDiskVersions.set(docId,{path:p,hash});if(path.extname(p).toLowerCase()==='.dwg')setTimeout(()=>{if(sources.get(docId)===p&&!pending.size)request({cmd:'warm-save-source',docId}).catch(()=>{});},2000).unref();return readScene(r);});
+ipcMain.handle('viewport-preview',(_,data)=>request({...data,cmd:'viewport-preview'}));
 ipcMain.handle('layout',async(_,layout,docId)=>readScene(await request({cmd:'layout',layout,docId})));
 ipcMain.handle('close-drawing',async(_,docId)=>{const result=await request({cmd:'close',docId});baselineLifecycle.release(sources.get(docId));sources.delete(docId);frozenSaveSources.delete(docId);savedDrawingStats122.delete(docId);drawingDiskVersions.delete(docId);return result;});
 ipcMain.handle('dimension-preview',async(_,docId,requests)=>{const result=await request({cmd:'dimension-preview',docId,requests});return {dimensionGzip:zlib.gzipSync(JSON.stringify(result),{level:1}).toString('base64')};});
@@ -259,8 +320,12 @@ async function freezeSaveSource(docId){
  const source=sources.get(docId);if(!source)throw Error('Dessin fermé ou inconnu.');
  if(frozenSaveSources.has(docId))return source;
  const baselineParent=path.join(app.getPath('userData'),'save-baselines'),root=path.join(baselineParent,require('crypto').randomUUID());fs.mkdirSync(root,{recursive:true});
- const frozen=path.join(root,path.basename(source));fs.copyFileSync(source,frozen);
- try{await request({cmd:'freeze-source',docId,path:frozen});}catch(error){if(path.dirname(path.resolve(root))===path.resolve(baselineParent))fs.rmSync(root,{recursive:true,force:true});throw error;}
+ const frozen=path.join(root,path.basename(source));
+ try{
+  await fs.promises.copyFile(source,frozen);
+  const opened=drawingDiskVersions.get(docId);
+  if(opened&&diskPathKey(opened.path)===diskPathKey(source)&&await drawingDiskHash(frozen)!==opened.hash)throw externalDrawingError();
+  await request({cmd:'freeze-source',docId,path:frozen});}catch(error){if(path.dirname(path.resolve(root))===path.resolve(baselineParent))fs.rmSync(root,{recursive:true,force:true});throw error;}
  baselineLifecycle.mark(frozen);sources.set(docId,frozen);frozenSaveSources.add(docId);return frozen;
 }
 const savedDrawingStats122=new Map(), drawingDiskVersions=new Map();
@@ -289,15 +354,25 @@ async function saveDrawing(data,dxf=false){
   const result=await dialog.showSaveDialog(win,{title:dxf?'Exporter en DXF':'Enregistrer sous',buttonLabel:'Enregistrer',defaultPath:dialogSavePath(newDrawingSources.has(source)?'Dessin sans titre.'+ext:suggestedName),filters:[{name:dxf?'Dessin DXF':'Dessin DWG 2018',extensions:[ext]}],properties:['showOverwriteConfirmation']});
   if(result.canceled)return null;target=result.filePath;if(!path.extname(target))target+='.'+ext;
  }
- if(data.presentation && !data.presentation.viewport && (diskPathKey(target)===diskPathKey(source) || (current && diskPathKey(target)===diskPathKey(current))))throw Error('Choisissez un nouveau fichier DWG pour cette présentation.');
+ const appendPresentation=data.presentation?.append===true&&!data.saveAs&&!dxf&&current&&diskPathKey(target)===diskPathKey(current);
+ if(data.presentation && !data.presentation.viewport && !appendPresentation && (diskPathKey(target)===diskPathKey(source) || (current && diskPathKey(target)===diskPathKey(current))))throw Error('Choisissez un nouveau fichier DWG pour cette présentation.');
  target=path.resolve(target);if(path.extname(target).toLowerCase()!==(dxf?'.dxf':'.dwg'))throw Error(dxf?'Choisissez un fichier .dxf.':'Choisissez un fichier .dwg.');
  const baseline=drawingDiskVersions.get(data.docId);
  const expectedTargetHash=baseline&&diskPathKey(baseline.path)===diskPathKey(target)?baseline.hash:null;
- if(expectedTargetHash&&await drawingDiskHash(target).catch(()=>null)!==expectedTargetHash)throw externalDrawingError();
+ const presentationOnOriginal=Boolean(expectedTargetHash&&data.presentation&&!data.saveAs&&!dxf);
+ const changed=expectedTargetHash&&await drawingDiskHash(target).catch(()=>null)!==expectedTargetHash;
+ if(changed&&!presentationOnOriginal)throw externalDrawingError();
+ let needsRecovery=Boolean(changed);
  mark('chooseTargetAndCheckDisk');
- // Freeze every affected base before replacing a source opened in this session.
- await freezeSaveSource(data.docId);
- for(const [id,original] of sources)if(id!==data.docId&&path.resolve(original).toLowerCase()===target.toLowerCase())await freezeSaveSource(id);
+ if(!needsRecovery){
+  try{
+   await freezeSaveSource(data.docId);
+   for(const [id,original] of sources)if(id!==data.docId&&diskPathKey(original)===diskPathKey(target))await freezeSaveSource(id);
+  }catch(error){
+   if(!presentationOnOriginal||!(['EBUSY','EACCES','EPERM','ENOENT'].includes(error.code)||error.message===externalDrawingError().message))throw error;
+   needsRecovery=true;
+  }
+ }
  mark('freezeSource');
  const savingWorker=worker, os=require('node:os');
  let priorityState;
@@ -313,7 +388,22 @@ async function saveDrawing(data,dxf=false){
   if(priorityState)priorityState.count++;
  }
  let result;
- try{result=await request({cmd:'export',...data,path:target,backup:!dxf,expectedTargetHash});}
+ try{
+  if(!needsRecovery){
+   try{result=await request({cmd:'export',...data,path:target,backup:!dxf,expectedTargetHash});}
+   catch(error){
+    if(!presentationOnOriginal||!error.message.includes('Le fichier sur disque a changé'))throw error;
+    needsRecovery=true;
+   }
+  }
+  if(needsRecovery){
+   const root=path.join(process.env.LOCALAPPDATA||app.getPath('userData'),'DWG-Alcide','exports-secours');
+   await fs.promises.mkdir(root,{recursive:true});
+   const local=path.join(root,path.parse(target).name+'-'+require('crypto').randomUUID()+'.dwg');
+   result=await request({cmd:'export',...data,path:local,presentation:{...data.presentation,fromOpenedSnapshot:true},backup:false});
+   result={...result,recovery:true,requestedPath:target};
+  }
+ }
  finally{
   if(priorityState&&--priorityState.count===0){
    saveWorkerPriorities.delete(savingWorker);
@@ -327,7 +417,7 @@ async function saveDrawing(data,dxf=false){
  if(!dxf&&!result.recovery){const stat=fs.statSync(result.path);drawingDiskVersions.set(data.docId,{path:result.path,hash:result.publishedHash||await drawingDiskHash(result.path)});savedDrawingStats122.set(data.docId,{path:result.path,size:stat.size,mtimeMs:stat.mtimeMs});await recoveryHistory.recordVerified(data.docId,result.path).catch(()=>{});}
  else if(dxf&&!result.recovery&&baseline&&diskPathKey(baseline.path)===diskPathKey(result.path))drawingDiskVersions.set(data.docId,{path:result.path,hash:await drawingDiskHash(result.path)});
  rememberDialogFolder(result.recovery?result.requestedPath:result.path);
- if(result.recovery)await dialog.showMessageBox(win,{type:'warning',title:'Copie locale de secours',message:'Le dossier demandé refuse l’écriture. Le fichier précédent est conservé.',detail:'Une copie vérifiée est disponible ici : '+result.path,buttons:['Fermer']});
+ if(result.recovery)await dialog.showMessageBox(win,{type:'warning',title:'Copie locale de secours',message:needsRecovery?'Le DWG partagé a changé ou est inaccessible. Votre présentation a été enregistrée dans une copie locale.':'Le dossier demandé refuse l’écriture. Le fichier précédent est conservé.',detail:'Une copie vérifiée est disponible ici : '+result.path,buttons:['Fermer']});
  mark('recordVerifiedSave');hostTimings.total=Math.round(performance.now()-started)/1000;
  return {...result,hostTimings,sourceBase:sources.get(data.docId)};
 }

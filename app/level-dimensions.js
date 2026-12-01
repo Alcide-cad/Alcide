@@ -4,6 +4,19 @@ function levelSymbolFills(a){const t=levelTriangle(a);return a.levelFill==='full
 function drawLevelFill(a,delta=[0,0]){for(const ps of levelSymbolFills(a)){oc.beginPath();ps.forEach((p,i)=>{const q=screen(p.map((v,j)=>v+delta[j]));i?oc.lineTo(...q):oc.moveTo(...q);});oc.closePath();oc.fill();}}
 let levelMode=null;
 function levelDatum(){return edits['@level-datum']?.datum||{point:[0,0],value:0,unit:$('#units').value==='1'?'u':'m',precision:2};}
+window.restoreLevelRecords=function(records){
+ if(!records?.datum)return;
+ edits['@level-datum']={datum:structuredClone(records.datum)};
+ if(records.style)edits['@level-style']={style:structuredClone(records.style)};
+ restoreEditableAnnotations(records.levels);
+};
+window.restoreEditableAnnotations=function(annotations){
+ for(const [id,{annotation,props,members,dx,dy,transparency}] of Object.entries(annotations||{})){
+  for(const handle of members)edits[handle]={deleted:true};
+  edits[id]={annotation:structuredClone(annotation),props:structuredClone(props),dx,dy};
+  if(Number.isFinite(transparency))changes[id]=transparency;
+ }
+};
 function levelFactor(d=levelDatum()){const source=$('#units').value;return d.unit==='u'||source==='1'?1:mm[source]/mm[d.unit];}
 function levelValue(a){const d=levelDatum(),target=a.levelPoint||a.leader||a.position;return d.value+(target[1]-d.point[1])*levelFactor(d);}
 function levelText(a){const d=levelDatum(),v=levelValue(a),n=Math.abs(v)<.5*10**(-d.precision)?0:v;return (n>0?'+':'')+n.toFixed(d.precision).replace('.',',')+(d.unit==='u'?'':' '+d.unit);}

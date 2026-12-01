@@ -28,6 +28,7 @@ import curve_precision126
 curve_precision126.install()
 from ezdxf.colors import aci2rgb
 from ezdxf.math import Matrix44
+from ezdxf.lldxf.const import VSF_VIEWPORT_ZOOM_LOCKING
 from ezdxf.lldxf.encoding import decode_dxf_unicode
 from ezdxf.enums import TextEntityAlignment
 
@@ -37,7 +38,7 @@ SOURCE = None
 WARNINGS = []
 DOCUMENTS = {}
 ACTIVE = None
-CACHE_VERSION = 'alcide-dwg-dimstyles118'
+CACHE_VERSION = 'alcide-dwg-duplicate-elevation155'
 
 SCANNED_FONT_DIRS=set()
 
@@ -232,7 +233,7 @@ def cache_key(filename,version=None):
     return hashlib.sha256(((version or CACHE_VERSION)+str(p)+str(s.st_mtime_ns)+str(s.st_size)).encode()).hexdigest()[:32]
 
 def scene_path(key,layout):
-    return cache_dir()/(key+'-'+hashlib.sha256(layout.encode()).hexdigest()[:12]+'.scene.gz')
+    return cache_dir()/(key+'-'+hashlib.sha256((layout if layout=='Model' else 'viewport-frozen-142:'+layout).encode()).hexdigest()[:12]+'.scene.gz')
 
 def write_scene(r,key):
     target=scene_path(key,r['layout']);tmp=target.with_suffix('.tmp')
@@ -598,7 +599,7 @@ def metadata(e, layout, doc):
             else:
                 points=[]
                 for edge in path.edges:
-                    if edge.EDGE_TYPE!=1:editable=False;continue
+                    if edge.EDGE_TYPE!='LineEdge':editable=False;continue
                     points.append(hatch_point(edge.start))
                 loops.append(points)
         m['nativeHatch']={'loops':loops,'boundaryHandles':handles,'editable':editable}
@@ -613,13 +614,20 @@ def metadata(e, layout, doc):
             m['snapKinds']=['extrémité']+['centre']*len(centers)
     if typ == 'POINT':
         m['snap'] = [point(d.location)]
+        if d.location.z:m['planeElevation']=d.location.z
     if typ == 'LINE':
         a,b = point(d.start),point(d.end)
+        if d.start.z != d.end.z:
+            m['lineZ']=[d.start.z,d.end.z]
+        elif d.start.z:
+            m['planeElevation']=d.start.z
         m['snap']=[a,b,[(a[0]+b[0])/2,(a[1]+b[1])/2]]
         m['length']=math.dist(a,b)
         m['shape']=[round(abs(b[0]-a[0]),5),round(abs(b[1]-a[1]),5)]
     if typ in ('CIRCLE','ARC'):
         m['radius']=d.radius
+        m['planeElevation']=d.center.z
+        if tuple(d.get('extrusion',(0,0,1)))!=(0,0,1):m['nonStandardPlane']=True
         m['snap']=[point(d.center)]
         m['shape']=[round(d.radius,5)]
         if typ=='ARC':m['shape'].append(round((d.end_angle-d.start_angle)%360,5))
@@ -629,7 +637,20 @@ def metadata(e, layout, doc):
             m['snap']=[point(d.center)]+[[d.center.x+d.radius*math.cos(a),d.center.y+d.radius*math.sin(a)] for a in angles]
     if typ=='LWPOLYLINE':
         pts=list(e.get_points('xyb'))
-        m['snap']=[point(p) for p in pts]
+        m['hasBulge']=e.has_arc
+        if d.elevation:m['planeElevation']=d.elevation
+        if tuple(d.get('extrusion',(0,0,1)))!=(0,0,1):m['nonStandardPlane']=True
+        if e.has_width:m['hasPolylineWidth']=True
+        if e.has_width and not e.has_arc and tuple(d.get('extrusion', (0,0,1))) == (0,0,1):
+            width=d.get('const_width',0)
+            if not width:
+                widths=list(e.get_points('se'))
+                active=widths if e.closed else widths[:-1]
+                if active and all(a==b==active[0][0] for a,b in active):
+                    width=active[0][0]
+            if width>0:
+                m['nativePolylineWidth']=float(width)
+        m['snap']=[point(v) for v in e.vertices_in_wcs()] if e.has_arc else [point(p) for p in pts]
         m['closed']=e.closed
         if pts:
             x,y=pts[0][:2]
@@ -760,11 +781,19 @@ class SceneBackend(Backend):
         weight_layer=props.layer
         leaf_transparency=0 if current.is_transparency_by_block else round(current.transparency*100)
         paint_layer=props.layer
+        # A leaf on layer 0 follows the outer reference only while every
+        # intervening INSERT is also on layer 0.
+        fixed_layer=self.entity_stack[0][0].dxftype()=='INSERT' and any(
+            item.dxf.get('layer','0')!='0' for item,_ in self.entity_stack[1:]
+        )
+        fixed_paint_layer=fixed_layer
         inherits_weight=current.dxf.get('lineweight',-1)==-1
         if current.dxf.get('color',256)==0 and not current.dxf.hasattr('true_color'):
             root=self.entity_stack[0][0]
             inherits=root.dxf.get('color',256)==256 and not root.dxf.hasattr('true_color')
-            if inherits:paint_layer=root.dxf.layer
+            if inherits:
+                paint_layer=root.dxf.layer
+                fixed_paint_layer=False
         # MTEXT glyphs may override the parent colour with inline ACI/RGB codes.
         # The resolved glyph colour must not subsequently inherit the layer colour.
         inline_colour = current.dxftype()=='MTEXT' and color.lower()!=self.entity_stack[-1][1].color[:7].lower()
@@ -780,9 +809,9 @@ class SceneBackend(Backend):
                 if x>b[2]:b[2]=x
                 if y>b[3]:b[3]=y
         primitives=item['primitives']
-        if primitives and primitives[-1].get('nativeDash')==native_dash and 'paths' in primitives[-1] and primitives[-1].get('detailKind','')==detail_kind and primitives[-1].get('detailHeight',0)==detail_height and primitives[-1].get('detailSpacing',0)==detail_spacing and not fill and not primitives[-1]['fill'] and primitives[-1]['color']==color and primitives[-1].get('byLayerColor')==inherits and primitives[-1].get('paintLayer')==paint_layer and primitives[-1].get('lineweight')==props.lineweight and primitives[-1].get('byLayerWeight')==inherits_weight and primitives[-1].get('visibilityLayer')==visibility_layer and primitives[-1].get('leafTransparency')==leaf_transparency and primitives[-1].get('leafByLayerTransparency')==current.is_transparency_by_layer and primitives[-1].get('leafByBlockTransparency')==current.is_transparency_by_block and primitives[-1].get('byBlockColor')==(not inline_colour and current.dxf.get('color',256)==0 and not current.dxf.hasattr('true_color')) and primitives[-1].get('byBlockWeight')==(current.dxf.get('lineweight',-1)==-2):
+        if primitives and primitives[-1].get('nativeDash')==native_dash and 'paths' in primitives[-1] and primitives[-1].get('detailKind','')==detail_kind and primitives[-1].get('detailHeight',0)==detail_height and primitives[-1].get('detailSpacing',0)==detail_spacing and not fill and not primitives[-1]['fill'] and primitives[-1]['color']==color and primitives[-1].get('byLayerColor')==inherits and primitives[-1].get('paintLayer')==paint_layer and primitives[-1].get('lineweight')==props.lineweight and primitives[-1].get('byLayerWeight')==inherits_weight and primitives[-1].get('visibilityLayer')==visibility_layer and primitives[-1].get('fixedLayer',False)==fixed_layer and primitives[-1].get('fixedPaintLayer',False)==fixed_paint_layer and primitives[-1].get('leafTransparency')==leaf_transparency and primitives[-1].get('leafByLayerTransparency')==current.is_transparency_by_layer and primitives[-1].get('leafByBlockTransparency')==current.is_transparency_by_block and primitives[-1].get('byBlockColor')==(not inline_colour and current.dxf.get('color',256)==0 and not current.dxf.hasattr('true_color')) and primitives[-1].get('byBlockWeight')==(current.dxf.get('lineweight',-1)==-2):
             primitives[-1]['paths'].extend(paths)
-        else:primitives.append(dict(nativeDash=native_dash,nativeDashGlobalScale=float(DOC.header.get('$LTSCALE',1)) if native_dash else None,detailKind=detail_kind,detailHeight=detail_height,detailSpacing=detail_spacing,paths=paths,color=color,fill=fill,byBlockColor=not inline_colour and current.dxf.get('color',256)==0 and not current.dxf.hasattr('true_color'),visibilityLayer=visibility_layer,weightLayer=weight_layer,leafTransparency=leaf_transparency,leafByBlockTransparency=current.is_transparency_by_block,byBlockWeight=current.dxf.get('lineweight',-1)==-2,leafByLayerTransparency=current.is_transparency_by_layer,byLayerWeight=inherits_weight,byLayerColor=inherits,paintLayer=paint_layer,lineweight=props.lineweight))
+        else:primitives.append(dict(nativeDash=native_dash,nativeDashGlobalScale=float(DOC.header.get('$LTSCALE',1)) if native_dash else None,detailKind=detail_kind,detailHeight=detail_height,detailSpacing=detail_spacing,paths=paths,color=color,fill=fill,byBlockColor=not inline_colour and current.dxf.get('color',256)==0 and not current.dxf.hasattr('true_color'),visibilityLayer=visibility_layer,weightLayer=weight_layer,fixedLayer=fixed_layer,fixedPaintLayer=fixed_paint_layer,leafTransparency=leaf_transparency,leafByBlockTransparency=current.is_transparency_by_block,byBlockWeight=current.dxf.get('lineweight',-1)==-2,leafByLayerTransparency=current.is_transparency_by_layer,byLayerWeight=inherits_weight,byLayerColor=inherits,paintLayer=paint_layer,lineweight=props.lineweight))
     def draw_point(self,pos,properties):self.add([[pos,pos]],properties)
     def draw_line(self,start,end,properties):self.add([[start,end]],properties)
     def draw_solid_lines(self,lines,properties):self.add(list(lines),properties)
@@ -830,6 +859,16 @@ class NativeAnnotationContext:
 
 class HatchDisplayLimit(Exception):pass
 
+def point_hatch(polygon):
+    if polygon.pattern is None or not polygon.pattern.lines:
+        return False
+    return all(
+        any(value==0 for value in line.dash_length_items)
+        and all(value<=0 for value in line.dash_length_items)
+        and any(value<0 for value in line.dash_length_items)
+        for line in polygon.pattern.lines
+    )
+
 from ezdxf.entities.copy import CopyStrategy, CopySettings, default_copy
 
 class DisplayCopyStrategy(CopyStrategy):
@@ -860,7 +899,7 @@ class NativeLineTypeStage145(LinetypeStage2d):
 
 class RepeatedTextFrontend(Frontend):
     def __init__(self,*args,**kwargs):
-        super().__init__(*args,**kwargs);self.text_shapes={};self.hatch_segments=0;self.rendered_count=0;self.last_progress=time.perf_counter();self.annotation_context=NativeAnnotationContext(DOC);self.block_cache={};self.block_cache_points=0;self.block_cache_hits=0;self.block_cache_misses=0;self.text_cache_hits=0;self.text_cache_points=0;self.cache_clip_depth=0;self.line_shapes145={}
+        super().__init__(*args,**kwargs);self.text_shapes={};self.hatch_segments=0;self.hatch_dot_segments=0;self.rendered_count=0;self.last_progress=time.perf_counter();self.annotation_context=NativeAnnotationContext(DOC);self.block_cache={};self.block_cache_points=0;self.block_cache_hits=0;self.block_cache_misses=0;self.text_cache_hits=0;self.text_cache_points=0;self.cache_clip_depth=0;self.line_shapes145={}
         from collections import Counter
         self.block_uses145=Counter(e.dxf.name for e in DOC.entitydb.values() if e.dxftype()=='INSERT')
         stage=self.pipeline._pipeline.next_stage
@@ -964,21 +1003,31 @@ class RepeatedTextFrontend(Frontend):
         # only guards baseline intersections, allowing millions of dashes to accumulate).
         from ezdxf.render import hatching
         if polygon.pattern is None or not polygon.pattern.lines:return
-        if self.hatch_segments>=200000:raise HatchDisplayLimit()
+        dots=point_hatch(polygon)
+        used=self.hatch_dot_segments if dots else self.hatch_segments
+        limit=min(65000 if dots else 10000,200000-used)
+        if limit<=0:raise HatchDisplayLimit()
+        # Canvas drops a zero-length stroke with a flat cap.
+        dot_size=min((-v for line in polygon.pattern.lines for v in line.dash_length_items if v<0),default=0)*0.15 if dots else 0
+        dot_radius=ezdxf.math.Vec2(dot_size/2,0)
         ocs=polygon.ocs();elevation=polygon.dxf.elevation.z;properties.linetype_pattern=tuple()
         lines=[];started=time.perf_counter()
         def timeout():
-            if time.perf_counter()-started>0.5:raise HatchDisplayLimit()
+            if time.perf_counter()-started>(1.0 if dots else 0.5):raise HatchDisplayLimit()
             return False
         for baseline in hatching.pattern_baselines(polygon,min_hatch_line_distance=self.config.min_hatch_line_distance,jiggle_origin=True):
             timeout()
             for line in hatching.hatch_paths(baseline,paths,timeout):
                 for a,b in baseline.pattern_renderer(line.distance).render(line.start,line.end):
-                    if len(lines)>=10000 or self.hatch_segments+len(lines)>=200000:raise HatchDisplayLimit()
+                    if len(lines)>=limit:raise HatchDisplayLimit()
                     if len(lines)%256==0:timeout()
+                    if dot_size and a==b:
+                        a,b=a-dot_radius,b+dot_radius
                     if ocs.transform:a,b=ocs.to_wcs((a.x,a.y,elevation)),ocs.to_wcs((b.x,b.y,elevation))
                     lines.append((a,b))
-        self.hatch_segments+=len(lines);self.pipeline.draw_solid_lines(lines,properties)
+        if dots:self.hatch_dot_segments+=len(lines)
+        else:self.hatch_segments+=len(lines)
+        self.pipeline.draw_solid_lines(lines,properties)
     def draw_text_entity(self,e,properties):
         # Legacy Allplan exports can leave MTEXT nonbreaking-space escapes in TEXT.
         if e.dxftype() in ('TEXT','ATTRIB','ATTDEF') and '\\~' in e.dxf.text:
@@ -995,6 +1044,18 @@ class RepeatedTextFrontend(Frontend):
                 p['hatchBackground']=True;p['backgroundColor']=paint.color;p['byLayerColor']=False
         try:return super().draw_hatch_entity(e,properties,**kwargs)
         except HatchDisplayLimit:
+            if point_hatch(e):
+                # Retain discrete marks at a lower density only if the native
+                # lattice exceeds the display budget. The DWG entity is untouched.
+                message='Aperçu allégé pour les hachures à points très denses ; le motif DWG est conservé.'
+                if message not in WARNINGS:WARNINGS.append(message)
+                if self.hatch_dot_segments>=200000:return
+                for factor in (2,4,8,16):
+                    display=e.copy()
+                    display.pattern.scale(factor)
+                    try:return super().draw_hatch_entity(display,copy.copy(properties),**kwargs)
+                    except HatchDisplayLimit:continue
+                return
             message='Aperçu simplifié pour les hachures très denses ; leurs motifs natifs restent conservés dans le dessin et les exports.'
             if message not in WARNINGS:WARNINGS.append(message)
             display=e.copy();display.set_solid_fill();paint=copy.copy(properties);paint.filling=Filling()
@@ -1033,17 +1094,187 @@ class RepeatedTextFrontend(Frontend):
 
 
 
+class LayoutRenderContext(RenderContext):
+    def from_viewport(self, viewport):
+        context = super().from_viewport(viewport)
+        # The interactive layer palette needs all layers in the base scene.
+        # A viewport freeze belongs only to this paper projection.
+        for name in viewport.frozen_layers:
+            layer = context.layers.get(name.lower())
+            if layer is not None:
+                layer.is_visible = False
+        return context
+
+
+def paper_geometry(layout):
+    width=float(layout.dxf.get('paper_width',297));height=float(layout.dxf.get('paper_height',210))
+    if int(layout.dxf.get('plot_rotation',0)) in (1,3):width,height=height,width
+    units=25.4 if layout.dxf.get('plot_paper_units',1)==0 else 1.0
+    x=-float(layout.dxf.get('left_margin',0))-float(layout.dxf.get('plot_origin_x_offset',0))
+    y=-float(layout.dxf.get('bottom_margin',0))-float(layout.dxf.get('plot_origin_y_offset',0))
+    if width<=0 or height<=0:return None,units
+    return dict(bounds=[x/units,y/units,(x+width)/units,(y+height)/units],widthMM=width,heightMM=height),units
+
+
+LEVEL_RECORD_KEY = 'ALCIDE_LEVELS'
+
+def level_point(value):
+    return isinstance(value,list) and len(value)==2 and all(type(n) in (int,float) and math.isfinite(n) for n in value)
+
+def read_level_records(doc):
+    record=doc.rootdict.get(LEVEL_RECORD_KEY)
+    if record is None or record.dxftype()!='XRECORD':return {}
+    try:
+        data=json.loads(''.join(t.value for t in record.tags if t.code==1))
+    except (ValueError,TypeError):
+        return {}
+    if not isinstance(data,dict) or data.get('version')!=1:return {}
+    datum=data.get('datum')
+    if not isinstance(datum,dict) or not level_point(datum.get('point')) or datum.get('unit') not in ('u','mm','cm','m'):return {}
+    if type(datum.get('precision')) is not int or not 0<=datum['precision']<=6:return {}
+    if type(datum.get('value')) not in (float,int) or not math.isfinite(datum['value']):return {}
+    return {'datum':datum,'style':data.get('style'),'levels':read_annotation_records(doc,data.get('levels'),'level')}
+
+AXIS_RECORD_KEY = 'ALCIDE_AXES'
+CALLOUT_RECORD_KEY = 'ALCIDE_REPERES'
+
+def read_annotation_records(doc,entries,kind):
+    if not isinstance(entries,list):return {}
+    groups={frozenset(e.dxf.handle for e in group) for _,group in doc.groups if group.dxf.description=='Repère DWG-Alcide'}
+    result={}
+    prefix='@text-' if kind=='repere' else '@'+kind+'-'
+    for item in entries:
+        if not isinstance(item,dict) or not isinstance(item.get('id'),str) or not item['id'].startswith(prefix):continue
+        a=item.get('annotation')
+        if not isinstance(a,dict) or a.get('layout') not in doc.layout_names() or not level_point(a.get('position')):continue
+        if not isinstance(a.get('text'),str) or type(a.get('height')) not in (float,int) or not 0<a['height']<math.inf:continue
+        if kind=='level':
+            if a.get('level') is not True or not all(level_point(a.get(k)) for k in ('levelPoint','leader')):continue
+        elif kind=='repere':
+            if a.get('repere') is not True or type(a.get('frame',False)) is not bool:continue
+            if a.get('leader') is not None and not level_point(a['leader']):continue
+        else:
+            axis=a.get('axis')
+            points=axis.get('points') if isinstance(axis,dict) else None
+            if not isinstance(points,list) or len(points)!=2 or not all(level_point(v) for v in points):continue
+            if points[0]==points[1] or axis.get('bubbles') not in ('start','end','both'):continue
+        members=item.get('members')
+        if not isinstance(members,list) or not all(isinstance(h,str) for h in members) or frozenset(members) not in groups:continue
+        valid_layout=doc.layouts.get(a['layout']).block_record_handle
+        if not all(doc.entitydb.get(h) is not None and doc.entitydb[h].dxf.owner==valid_layout for h in members):continue
+        result[item['id']]=item
+    return result
+
+def read_editable_annotation_record(doc,key,field,kind):
+    record=doc.rootdict.get(key)
+    if record is None or record.dxftype()!='XRECORD':return {}
+    try:
+        data=json.loads(''.join(t.value for t in record.tags if t.code==1))
+    except (ValueError,TypeError):
+        return {}
+    return read_annotation_records(doc,data.get(field),kind) if isinstance(data,dict) and data.get('version')==1 else {}
+
+def write_annotation_records(doc,key,data):
+    record=doc.rootdict.get(key)
+    if data is None:
+        if record is not None:del doc.rootdict[key]
+        return
+    if record is None:record=doc.rootdict.add_xrecord(key)
+    if record.dxftype()!='XRECORD':raise ValueError('Métadonnées d’annotation incompatibles.')
+    text=json.dumps({'version':1,**data},ensure_ascii=True,allow_nan=False)
+    record.reset([(1,text[i:i+230]) for i in range(0,len(text),230)])
+
+def write_editable_annotations(doc,edits,changes,annotation_groups):
+    datum=edits.get('@level-datum',{}).get('datum')
+    levels=[];axes=[];callouts=[]
+    for handle,members in annotation_groups:
+        edit=edits.get(handle,{})
+        a=edit.get('annotation',{})
+        if a.get('level') and datum:target=levels
+        elif a.get('axis'):target=axes
+        elif a.get('repere') or a.get('frame') or a.get('leader'):target=callouts
+        else:continue
+        if not all(e.is_alive for e in members):continue
+        persisted={k:v for k,v in a.items() if k not in ('decorations','symbolFills')}
+        if target is callouts:persisted['repere']=True
+        if 'axis' in persisted:
+            persisted['axis']={k:v for k,v in a['axis'].items() if k not in ('bubbleCenters','textPositions','bubbleRadius','dashScale')}
+        target.append({'id':handle,'annotation':persisted,'members':[e.dxf.handle for e in members],
+                       'props':edit.get('props',{}),'dx':edit.get('dx',0),'dy':edit.get('dy',0),
+                       'transparency':changes.get(handle)})
+    style=edits.get('@level-style',{}).get('style')
+    write_annotation_records(doc,LEVEL_RECORD_KEY,{'datum':datum,'style':style,'levels':levels} if datum else None)
+    write_annotation_records(doc,AXIS_RECORD_KEY,{'axes':axes} if axes else None)
+    write_annotation_records(doc,CALLOUT_RECORD_KEY,{'callouts':callouts} if callouts else None)
+
+ARRAY_RECORD_KEY = 'ALCIDE_ARRAY196'
+
+def read_array_records(doc):
+    record=doc.rootdict.get(ARRAY_RECORD_KEY)
+    if record is None or record.dxftype()!='XRECORD':
+        return {}
+    try:
+        data=json.loads(''.join(t.value for t in record.tags if t.code==1))
+    except (ValueError,TypeError):
+        return {}
+    if not isinstance(data,dict) or data.get('version')!=1 or not isinstance(data.get('arrays'),dict):
+        return {}
+    return {
+        key:value for key,value in data['arrays'].items()
+        if key.startswith('@array196-') and isinstance(value,dict)
+        and value.get('kind') in ('rect','polar','path')
+        and value.get('layout') in doc.layout_names()
+        and all(isinstance(value.get(k),list) and all(isinstance(h,str) for h in value[k]) for k in ('source','copies'))
+        and value['source']
+    }
+
+def write_array_records(doc,edits,copies):
+    def saved_handle(handle,layout):
+        if not isinstance(handle,str):return None
+        entity=copies.get(handle) or doc.entitydb.get(handle)
+        return entity.dxf.handle if entity is not None and entity.is_alive and entity.get_layout()==layout else None
+
+    records={}
+    for key,edit in (edits or {}).items():
+        array=edit.get('array196')
+        if not array or edit.get('deleted') or array['layout'] not in doc.layout_names():
+            continue
+        layout=doc.layouts.get(array['layout'])
+        sources=[saved_handle(h,layout) for h in array['source']]
+        if not sources or not all(sources):
+            continue
+        members=[saved_handle(h,layout) for h in array['copies']]
+        data={**array,'source':sources,'copies':list(dict.fromkeys(h for h in members if h and h not in sources))}
+        if array['kind']=='path':
+            data['path']=saved_handle(array['path'],layout)
+            if not data['path']:
+                continue
+        records[key]=data
+    record=doc.rootdict.get(ARRAY_RECORD_KEY)
+    if not records:
+        if record is not None:del doc.rootdict[ARRAY_RECORD_KEY]
+        return
+    if record is None:record=doc.rootdict.add_xrecord(ARRAY_RECORD_KEY)
+    if record.dxftype()!='XRECORD':raise ValueError('Métadonnées de réseau incompatibles.')
+    text=json.dumps(dict(version=1,arrays=records),ensure_ascii=True,allow_nan=False)
+    record.reset([(1,text[i:i+230]) for i in range(0,len(text),230)])
+
 def scene(layout_name='Model'):
     started=time.perf_counter();phase=started;timings={}
     def mark(name):
         nonlocal phase
         now=time.perf_counter();timings[name]=round(now-phase,4);phase=now
-    require_doc()
+    # Paper viewports traverse the modelspace entity database, including LINEs.
+    require_doc(full=layout_name!='Model')
     prepare_native_fonts(DOC)
     layout=DOC.layouts.get(layout_name)
     metas={e.dxf.handle:metadata(e,layout_name,DOC) for e in layout if hasattr(e,'transparency')}
     for name,group in DOC.groups:
         description=group.dxf.get('description','')
+        if description=='Chaîne de cotes DWG-Alcide':
+            for member in group:
+                if member.dxftype()=='DIMENSION' and member.dxf.handle in metas:
+                    metas[member.dxf.handle]['nativeDimensionChain']=name
         if description.startswith('Alcide selection:'):
             for member in group:
                 if member.dxf.handle in metas:metas[member.dxf.handle]['selectionGroup']=description.split(':',1)[1]
@@ -1053,7 +1284,7 @@ def scene(layout_name='Model'):
             if handle in metas:metas[handle]['importedDimensionGroup']=group['name']
     mark('metadata');backend=SceneBackend(metas)
     prepare_native_fonts(DOC)
-    ctx=RenderContext(DOC)
+    ctx=LayoutRenderContext(DOC)
     ctx.set_layer_properties_override(lambda layers:[setattr(layer,'is_visible',True) for layer in layers])
     for layer in ctx.layers.values():layer.is_visible=True
     native=getattr(DOC,'_alcide_lines',[])
@@ -1072,7 +1303,9 @@ def scene(layout_name='Model'):
             style=dict(byLayerTransparency='transparency' not in attrs,trueColor=attrs.get('true_color'),lineweight=attrs.get('lineweight',-1),layer=name,locked=layer.is_locked(),color=color,linetype=linetype,linetypeScale=attrs.get('ltscale',1),transparency=trans,stroke=props.color[:7],visible=props.is_visible)
             index=len(native_styles);native_styles.append(style);styles[key]=(index,props)
         index,props=styles[key]
-        if props.linetype_pattern:
+        # The compact row stores XY only. Sloped lines need endpoint elevations
+        # for editing, which the regular metadata path supplies.
+        if props.linetype_pattern or a[2] or b[2]:
             line=Line.new(dxfattribs=attrs);metas[handle]=metadata(line,layout_name,DOC)
             if props.is_visible:special.append(line)
             continue
@@ -1182,23 +1415,22 @@ def scene(layout_name='Model'):
     draw_order=sorted(order,key=lambda handle:(int(mapping.get(handle,handle),16) or 0xFFFFFFFFFFFFFFFF,order[handle])) if mapping else list(order)
     paper=None
     if layout_name!='Model':
-        width=float(layout.dxf.get('paper_width',297));height=float(layout.dxf.get('paper_height',210))
-        if int(layout.dxf.get('plot_rotation',0)) in (1,3):width,height=height,width
-        units=25.4 if layout.dxf.get('plot_paper_units',1)==0 else 1.0
-        x=-float(layout.dxf.get('left_margin',0))-float(layout.dxf.get('plot_origin_x_offset',0))
-        y=-float(layout.dxf.get('bottom_margin',0))-float(layout.dxf.get('plot_origin_y_offset',0))
-        if width>0 and height>0:paper=dict(bounds=[x/units,y/units,(x+width)/units,(y+height)/units],widthMM=width,heightMM=height)
+        paper,units=paper_geometry(layout)
     viewports = []
     if layout_name != 'Model':
         from ezdxf import units as dxf_units
         for vp in layout.query('VIEWPORT'):
             if vp.dxf.id<=1 or vp.dxf.status<=0 or vp.dxf.height<=0:
                 continue
-            if vp.dxf.view_direction_vector != (0,0,1) or abs(vp.dxf.view_twist_angle)>1e-8 or vp.dxf.view_target_point != (0,0,0):
-                continue
-            viewports.append(dict(handle=vp.dxf.handle, ratio=vp.dxf.view_height/vp.dxf.height/units,
+            rotated = abs(vp.dxf.view_twist_angle)>1e-8
+            locked = bool(vp.dxf.flags & VSF_VIEWPORT_ZOOM_LOCKING)
+            editable = not locked and not rotated and vp.dxf.view_direction_vector == (0,0,1) and vp.dxf.view_target_point == (0,0,0)
+            viewports.append(dict(handle=vp.dxf.handle, editable=editable, locked=locked, rotated=rotated,
+                                  clipped=vp.has_extended_clipping_path,
+                                  widthMM=vp.dxf.width*units, heightMM=vp.dxf.height*units,
+                                  center=list(vp.dxf.center)[:2], ratio=vp.dxf.view_height/vp.dxf.height/units,
                                   scale=vp.dxf.view_height/vp.dxf.height/units*dxf_units.conversion_factor(DOC.units,4) if DOC.units else None))
-    return dict(paper=paper,viewports=viewports,linetypeGlobalScale=float(DOC.header.get('$LTSCALE',1)),sceneTimings=timings,renderStats=dict(blockCacheHits=frontend.block_cache_hits,blockCacheMisses=frontend.block_cache_misses,blockCachePoints=frontend.block_cache_points,textCachePoints=frontend.text_cache_points,textCacheHits=frontend.text_cache_hits),fontResolution={name:font.filename for name,font in ctx.fonts.items()},linetypes={lt.dxf.name:[max(abs(v)*float(DOC.header.get('$LTSCALE',1)),1e-8) for v in line_patterns.render_pattern(lt)] for lt in DOC.linetypes},measurementScale=document_scale.read(DOC),layerInfo=layer_info(),nativeLines=native_lines,nativeStyles=native_styles,drawOrder=draw_order if native_lines else [],items=items,catalog=[m for handle,m in metas.items() if handle not in backend.items],bounds=b,requiresLocalRendering=any(abs(v)>100000 for v in b),layouts=DOC.layout_names(),layout=layout_name,source=SOURCE,
+    return dict(paper=paper,viewports=viewports,linetypeGlobalScale=float(DOC.header.get('$LTSCALE',1)),sceneTimings=timings,renderStats=dict(blockCacheHits=frontend.block_cache_hits,blockCacheMisses=frontend.block_cache_misses,blockCachePoints=frontend.block_cache_points,textCachePoints=frontend.text_cache_points,textCacheHits=frontend.text_cache_hits),fontResolution={name:font.filename for name,font in ctx.fonts.items()},linetypes={lt.dxf.name:[max(abs(v)*float(DOC.header.get('$LTSCALE',1)),1e-8) for v in line_patterns.render_pattern(lt)] for lt in DOC.linetypes},measurementScale=document_scale.read(DOC),arrayRecords=read_array_records(DOC),levelRecords=read_level_records(DOC),axisRecords=read_editable_annotation_record(DOC,AXIS_RECORD_KEY,'axes','axis'),calloutRecords=read_editable_annotation_record(DOC,CALLOUT_RECORD_KEY,'callouts','repere'),layerInfo=layer_info(),nativeLines=native_lines,nativeStyles=native_styles,drawOrder=draw_order if native_lines else [],items=items,catalog=[m for handle,m in metas.items() if handle not in backend.items],bounds=b,requiresLocalRendering=any(abs(v)>100000 for v in b),layouts=DOC.layout_names(),layout=layout_name,source=SOURCE,
                 units=int(DOC.header.get('$INSUNITS',0)),warnings=warnings,
                 entities=len(metas)+len(native_lines),rendered=len(items)+native_visible,sceneSeconds=round(time.perf_counter()-started,3))
 
@@ -1605,7 +1837,7 @@ def apply_hatch_geometry(e,operations):
                 path.vertices=[(*moved(p),p[2]) for p in path.vertices]
             else:
                 for edge in path.edges:
-                    if edge.EDGE_TYPE!=1:raise ValueError('Cette hachure courbe nécessite un autre outil de modification.')
+                    if edge.EDGE_TYPE!='LineEdge':raise ValueError('Cette hachure courbe nécessite un autre outil de modification.')
                     edge.start=ezdxf.math.Vec2(moved(edge.start));edge.end=ezdxf.math.Vec2(moved(edge.end))
 
 def preview_hatches(requests):
@@ -1790,6 +2022,27 @@ def apply_arrows(e,value):
     if e.has_xdata('ALCIDE_ARROWS'):e.discard_xdata('ALCIDE_ARROWS')
     if spec is None:return []
     e.set_xdata('ALCIDE_ARROWS',[(1000,json.dumps(spec))]);return add_arrow_heads(e,spec)
+def validate_clipped_frame(doc, viewport, width, height, paper_factor):
+    from ezdxf.path import make_path
+    from shapely.geometry import Polygon, box
+
+    boundary = doc.entitydb.get(viewport.dxf.clipping_boundary_handle)
+    if boundary is None or not boundary.is_alive:
+        raise ValueError('Contour de découpe de la fenêtre introuvable.')
+    try:
+        path = make_path(boundary)
+        if not path.is_closed or path.has_sub_paths:
+            raise ValueError('Contour de découpe ouvert ou composé.')
+        polygon = Polygon([(v.x, v.y) for v in path.flattening(0.005 / paper_factor)])
+    except (TypeError, ValueError, AttributeError) as error:
+        raise ValueError('Contour de découpe de la fenêtre illisible.') from error
+    if polygon.is_empty or not polygon.is_valid:
+        raise ValueError('Contour de découpe de la fenêtre invalide.')
+    center = viewport.dxf.center
+    frame = box(center.x-width/2, center.y-height/2, center.x+width/2, center.y+height/2)
+    if not polygon.covers(frame):
+        raise ValueError('Une partie de la zone sort du contour découpé. Réduisez la zone ou choisissez une autre fenêtre.')
+
 def add_presentation(doc, options):
     from ezdxf import bbox, units
     name = str(options['name']).strip()
@@ -1798,7 +2051,7 @@ def add_presentation(doc, options):
     if not options.get('viewport') and any(name.casefold()==n.casefold() for n in doc.layout_names()):
         raise ValueError('Une présentation porte déjà ce nom.')
     width,height,scale=(float(options[key]) for key in ('width','height','scale'))
-    if not (50<=width<=2000 and 50<=height<=2000 and 1<=scale<=100000):
+    if not 1<=scale<=100000 or (not options.get('viewport') and not (50<=width<=2000 and 50<=height<=2000)):
         raise ValueError('Format ou échelle invalide.')
     factor = units.conversion_factor(doc.units or int(options['units']),4)
     if options.get('viewport'):
@@ -1806,6 +2059,8 @@ def add_presentation(doc, options):
         viewport = doc.entitydb.get(options['viewport'])
         if viewport is None or viewport.dxftype()!='VIEWPORT' or viewport not in layout or viewport.dxf.id<=1:
             raise ValueError('Fenêtre introuvable dans cette présentation.')
+        if viewport.dxf.flags & VSF_VIEWPORT_ZOOM_LOCKING:
+            raise ValueError('Cette fenêtre de présentation est verrouillée.')
         if viewport.dxf.view_direction_vector != (0,0,1) or abs(viewport.dxf.view_twist_angle)>1e-8 or viewport.dxf.view_target_point != (0,0,0):
             raise ValueError('Cette fenêtre doit être une vue en plan sans rotation.')
         paper_factor = 25.4 if layout.dxf.get('plot_paper_units',1)==0 else 1
@@ -1817,6 +2072,9 @@ def add_presentation(doc, options):
                 raise ValueError('Zone de cadrage invalide.')
             if x2-x1>view_width or y2-y1>view_height:
                 raise ValueError('La zone dépasse la fenêtre à cette échelle.')
+            if viewport.has_extended_clipping_path:
+                model_to_paper = factor / (scale*paper_factor)
+                validate_clipped_frame(doc, viewport, (x2-x1)*model_to_paper, (y2-y1)*model_to_paper, paper_factor)
             viewport.dxf.view_center_point = ((x1+x2)/2,(y1+y2)/2)
         viewport.dxf.view_height = view_height
         return
@@ -1888,10 +2146,12 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
     prepared=time.perf_counter()
     path=Path(filename)
     if path.suffix.lower() not in ('.dwg','.dxf'):raise ValueError('Choisissez DWG ou DXF.')
-    if SOURCE and path.resolve()==Path(SOURCE).resolve():raise ValueError('Choisir un autre nom pour préserver le dessin source.')
+    if not in_memory and SOURCE and path.resolve()==Path(SOURCE).resolve():raise ValueError('Choisir un autre nom pour préserver le dessin source.')
     if path.suffix.lower()=='.dwg' and SOURCE and Path(SOURCE).suffix.lower()=='.dwg' and not any((changes,dimensions,edits,layer_changes,reinforcement,presentation)):
         return {**dwg_export.copy_original(SOURCE,path,backup=backup,expected_target_hash=expected_target_hash),'dimensions':0}
-    if path.suffix.lower()=='.dwg' and SOURCE and Path(SOURCE).suffix.lower()=='.dwg':
+    if presentation and presentation.get('fromOpenedSnapshot'):
+        out=read_doc(DOCUMENTS[ACTIVE]['converted'])
+    elif path.suffix.lower()=='.dwg' and SOURCE and Path(SOURCE).suffix.lower()=='.dwg':
         progress('Préparation de la base du DWG…')
         out=dwg_export.source_document(SOURCE)
     else:
@@ -1982,7 +2242,8 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
             if len(polygon)!=3:continue
             pts=[[p[0]+edit.get('dx',0),p[1]+edit.get('dy',0)] for p in polygon]
             members.append(layout.add_solid(pts+[pts[-1]],dxfattribs={'layer':edit.get('props',{}).get('layer','ALCIDE_TEXTES'),'color':256}))
-        if len(members)>1:annotation_groups.append((handle,members))
+        if len(members)>1 or a.get('repere') or a.get('frame') or a.get('leader'):
+            annotation_groups.append((handle,members))
     for record in reinforcement or []:
         handle=record['id'];edit=(edits or {}).get(handle,{})
         if edit.get('deleted'):continue
@@ -2034,19 +2295,39 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
         layout=out.layouts.get(drawing.get('layout','Model'))
         pts=edit.get('geometry',{}).get('points',drawing['points'])
         attrs={'layer':edit.get('props',{}).get('layer','0'),'color':256}
-        if drawing['type']=='LINE':e=layout.add_line(pts[0],pts[1],dxfattribs=attrs)
-        elif drawing['type']=='POINT':e=layout.add_point(pts[0],dxfattribs=attrs)
+        if drawing['type']=='LINE':
+            a,b=pts[:2]
+            elevation=drawing.get('planeElevation')
+            defaults=[float(elevation) if elevation is not None else p[2] if len(p)>2 else 0 for p in (a,b)]
+            z=drawing.get('lineZ',defaults)
+            if len(z)!=2 or not all(math.isfinite(v) for v in z):raise ValueError('Altitudes de ligne incorrectes.')
+            e=layout.add_line((*a[:2],z[0]),(*b[:2],z[1]),dxfattribs=attrs)
+        elif drawing['type']=='POINT':
+            e=layout.add_point((*pts[0][:2],drawing.get('planeElevation',pts[0][2] if len(pts[0])>2 else 0)),dxfattribs=attrs)
         elif drawing['type']=='LWPOLYLINE':
             bulges=drawing.get('bulges')
+            if 'constantWidth' in drawing:
+                width=float(drawing['constantWidth'])
+                if not math.isfinite(width) or width<0:raise ValueError('Largeur de polyligne incorrecte.')
+                attrs['const_width']=width
+            if 'planeElevation' in drawing:
+                elevation=float(drawing['planeElevation'])
+                if not math.isfinite(elevation):raise ValueError('Altitude de polyligne incorrecte.')
+                attrs['elevation']=elevation
             if bulges is not None:
                 if len(bulges)!=len(pts) or not all(math.isfinite(float(b)) for b in bulges):raise ValueError('Arcs de polyligne incorrects.')
                 e=layout.add_lwpolyline([(p[0],p[1],b) for p,b in zip(pts,bulges)],format='xyb',close=bool(edit.get('geometry',{}).get('closed',drawing.get('closed',True))),dxfattribs=attrs)
             else:e=layout.add_lwpolyline(pts,close=edit.get('geometry',{}).get('closed',drawing.get('closed',False)),dxfattribs=attrs)
-        elif drawing['type']=='CIRCLE':e=layout.add_circle(pts[0],math.dist(pts[0],pts[1]),dxfattribs=attrs)
+        elif drawing['type']=='CIRCLE':e=layout.add_circle((*pts[0][:2],drawing.get('planeElevation',pts[0][2] if len(pts[0])>2 else 0)),math.dist(pts[0],pts[1]),dxfattribs=attrs)
         elif drawing['type']=='ARC':
             if len(pts)!=3:raise ValueError('Arc : centre et deux extrémités requis.')
             center,start,end=pts
-            e=layout.add_arc(center,math.dist(center,start),math.degrees(math.atan2(start[1]-center[1],start[0]-center[0])),math.degrees(math.atan2(end[1]-center[1],end[0]-center[0])),dxfattribs=attrs)
+            radius=math.dist(center,start)
+            if 'planeElevation' in drawing:
+                elevation=float(drawing['planeElevation'])
+                if not math.isfinite(elevation):raise ValueError('Altitude d’arc incorrecte.')
+                center=(*center[:2],elevation)
+            e=layout.add_arc(center,radius,math.degrees(math.atan2(start[1]-center[1],start[0]-center[0])),math.degrees(math.atan2(end[1]-center[1],end[0]-center[0])),dxfattribs=attrs)
         elif drawing['type']=='SPLINE':
             import spline_export194
             e=spline_export194.add_spline(layout,drawing,pts,attrs)
@@ -2149,7 +2430,11 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
         geometry=edit.get('geometry')
         if geometry:
             pts=geometry['points']
-            if e.dxftype()=='LINE' and len(pts)==2:e.dxf.start=(*pts[0],e.dxf.start.z);e.dxf.end=(*pts[1],e.dxf.end.z)
+            if e.dxftype()=='LINE' and len(pts)==2:
+                z=geometry.get('lineZ',(e.dxf.start.z,e.dxf.end.z))
+                if len(z)!=2 or not all(math.isfinite(v) for v in z):
+                    raise ValueError('Altitudes de ligne incorrectes.')
+                e.dxf.start=(*pts[0],z[0]);e.dxf.end=(*pts[1],z[1])
             elif e.dxftype()=='LWPOLYLINE':
                 original=list(e.get_points('xyseb'))
                 if len(pts)!=len(original):
@@ -2173,13 +2458,18 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
             if 'scale' in mirror:
                 pivot=mirror['a'];factor=float(mirror['scale'])
                 if len(pivot)!=2 or not all(math.isfinite(float(v)) for v in pivot) or not math.isfinite(factor) or factor<=0:raise ValueError('Mise à l’échelle incorrecte.')
-                e.transform(Matrix44.chain(Matrix44.translate(-float(pivot[0]),-float(pivot[1]),0),Matrix44.scale(factor),Matrix44.translate(float(pivot[0]),float(pivot[1]),0)))
+                # The drawing tool supplies a 2D pivot. Match its preview and
+                # the directly edited entities by leaving world elevations alone.
+                e.transform(Matrix44.chain(Matrix44.translate(-float(pivot[0]),-float(pivot[1]),0),Matrix44.scale(factor,factor,1),Matrix44.translate(float(pivot[0]),float(pivot[1]),0)))
                 continue
             a=mirror['a'];b=mirror['b'];values=[*a,*b]
             if len(a)!=2 or len(b)!=2 or not all(math.isfinite(float(v)) for v in values):raise ValueError('Axe de miroir incorrect.')
             angle=math.atan2(b[1]-a[1],b[0]-a[0])
             if math.dist(a,b)<1e-8:raise ValueError('Les points de miroir doivent être distincts.')
             e.transform(Matrix44.chain(Matrix44.translate(-a[0],-a[1],0),Matrix44.z_rotate(-angle),Matrix44.scale(1,-1,1),Matrix44.z_rotate(angle),Matrix44.translate(a[0],a[1],0)))
+        if edit.get('nativeMirrorOps') and e.dxftype()=='LWPOLYLINE' and e.has_arc:
+            from ezdxf.upright import upright
+            upright(e)
         # Per-object visibility is a reversible viewing aid, persisted in the
         # Alcide project only. It does not erase the exported source geometry.
     for handle,value in changes.items():
@@ -2369,6 +2659,8 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
         for layout in out.layouts:
             for e in list(layout):
                 if e.dxf.handle not in keep:layout.delete_entity(e)
+    write_array_records(out,edits if selection is None else {},copies)
+    write_editable_annotations(out,edits if selection is None else {},changes,annotation_groups)
     if presentation:add_presentation(out,presentation)
     if in_memory:return out  # 1.0.96 : extraction de sélection (blocs) sans écriture/relecture disque.
     path=Path(filename)
@@ -2378,7 +2670,7 @@ def _export_verified(filename,changes,dimensions,edits=None,layer_changes=None,r
         result={**dwg_export.publish(out,path,backup=backup,progress=progress,after_publish=seed_verified_conversion145,expected_target_hash=expected_target_hash),'dimensions':len(dimensions)}
         result['timings'].update(prepareSource=round(preparation_seconds,4),applyChanges=round(application_seconds,4))
         return result
-    if SOURCE and path.resolve()==Path(SOURCE).resolve():raise ValueError('Choisir un autre nom pour préserver le dessin source.')
+    if not in_memory and SOURCE and path.resolve()==Path(SOURCE).resolve():raise ValueError('Choisir un autre nom pour préserver le dessin source.')
     for layer in final_locks:layer.lock()
     with tempfile.TemporaryDirectory(prefix='alcide-dxf-export-') as folder:
         temp=Path(folder)/'drawing.dxf';out.saveas(temp);check=ezdxf.readfile(temp)
@@ -2510,6 +2802,24 @@ def dispatch(r):
     if cmd=='dimension-preview':return preview_dimension_styles(r.get('requests',[]))
     if cmd=='hatch-preview':return preview_hatches(r.get('requests',[]))
     if cmd=='text-preview':return preview_texts(r.get('requests',[]))
+    if cmd=='viewport-preview':
+        from ezdxf.addons.drawing import svg, layout as page_layout
+        from ezdxf.addons.drawing.config import BackgroundPolicy
+        from ezdxf.math import BoundingBox2d
+        options=r['presentation']
+        if not options.get('viewport'):raise ValueError('Sélectionnez une fenêtre.')
+        out=_export_verified('preview.dxf',r.get('changes',{}),r.get('dimensions',[]),r.get('edits',{}),
+                             r.get('layerChanges',{}),r.get('reinforcement',[]),in_memory=True,presentation=options)
+        layout=out.layouts.get(options['name'])
+        paper,_=paper_geometry(layout)
+        if not paper:raise ValueError('Format papier indisponible.')
+        prepare_native_fonts(out)
+        backend=svg.SVGBackend()
+        context=LayoutRenderContext(out)
+        Frontend(context,backend,config=Configuration(background_policy=BackgroundPolicy.WHITE)).draw_layout(layout)
+        x1,y1,x2,y2=paper['bounds']
+        page=page_layout.Page(paper['widthMM'],paper['heightMM'])
+        return backend.get_string(page,render_box=BoundingBox2d([(x1,y1),(x2,y2)]),xml_declaration=False)
     if cmd=='layout':
         cached=scene_path(entry['key'],r['layout'])
         if cached.exists():return dict(sceneFile=str(cached),cacheHit=True,docId=ACTIVE)

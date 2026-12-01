@@ -3,7 +3,7 @@
  let active=false,preview=null,moving=null;
  function candidate(e,p){
   if(!e||isLocked(e)||e.rebar||e.dimension||e.nativeDimension||e.annotation||e.rebarTable||!['LINE','LWPOLYLINE'].includes(e.type)||e.shape?.[1]?.some?.(v=>v[2]))throw Error('Choisissez une ligne ou un contour droit déverrouillé.');
-  const ps=cadVertices(e);if(ps.length<2)throw Error('Ce contour ne possède pas de sommets modifiables.');
+  const ps=straightContourGeometry.vertices(e);if(ps.length<2)throw Error('Ce contour ne possède pas de sommets modifiables.');
   const closed=cadClosed(e);let best=null;
   for(let i=0;i<ps.length-1+(closed?1:0);i++){const a=ps[i],b=ps[(i+1)%ps.length],dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;if(l<1e-16)continue;const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l)),q=[a[0]+t*dx,a[1]+t*dy],distance=cadDistance(p,q);if(!best||distance<best.distance)best={point:q,index:i+1,distance};}
   if(!best||ps.some(q=>cadDistance(q,best.point)<Math.max(1e-8,1/view.s)))throw Error('Un sommet existe déjà ici. Cliquez à l’intérieur d’un segment.');

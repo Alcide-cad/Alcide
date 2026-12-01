@@ -34,7 +34,25 @@
   try{batched(()=>{const all=placements(p);if(all.length>1&&!all.some(t=>t.angle)&&cloneFast(all,source,copies))return;const groups=[];for(const t of all){copySelection(t.dx,t.dy,source);const made=[...selected];groups.push([t,made]);copies.push(...made);}
    if(groups.some(([t])=>t.angle)){rebuildTree();for(const [t,made] of groups)if(t.angle)rotateObjects(made,t.pivot||[p.base[0]+t.dx,p.base[1]+t.dy],t.angle);}});}
   catch(e){history.splice(depth);restore(before);throw e;}history.splice(depth);return {before,copies};}
- function apply(p,source,existing){const old=existing?edits[existing]?.array196:null;let before=snapshot();const depth=history.length;if(old){for(const id of old.copies)C.remove(id);}const r=build(p,source);history.splice(depth);const id=existing||'@array196-'+crypto.randomUUID();edits[id]={array196:{...p,source:[...source],copies:r.copies,layout:scene.layout}};selected=new Set([...source,...r.copies]);commit(before);layersUI();status('Réseau '+({rect:'rectangulaire',polar:'polaire',path:'sur trajectoire'})[p.kind]+' : '+r.copies.length+' copie(s)'+(existing?' régénérées':'')+' · « Modifier réseau » pour le changer · Ctrl+Z annule.');}
+ function apply(p,source,existing){
+  const old=existing?edits[existing]?.array196:null;
+  if(!source.length||source.some(id=>!entities.has(id)||isLocked(entities.get(id))))throw Error('Les objets source doivent être présents et déverrouillés.');
+  const oldCopies=(old?.copies||[]).filter(id=>entities.has(id)&&!edits[id]?.deleted);
+  if(oldCopies.some(id=>isLocked(entities.get(id))))throw Error('Déverrouillez les copies existantes pour modifier le réseau.');
+  if(!placements(p).length)throw Error('Aucune copie ne tient dans le réseau avec ces réglages.');
+  const before=snapshot(),depth=history.length;
+  try{
+   for(const id of oldCopies)C.remove(id);
+   const {copies}=build(p,source);
+   if(!copies.length)throw Error('Aucune copie ne tient dans le réseau avec ces réglages.');
+   history.splice(depth);
+   const id=existing||'@array196-'+crypto.randomUUID();
+   edits[id]={array196:{...p,source:[...source],copies,layout:scene.layout}};
+   selected=new Set([...source,...copies]);
+   commit(before);layersUI();
+   status('Réseau '+({rect:'rectangulaire',polar:'polaire',path:'sur trajectoire'})[p.kind]+' : '+copies.length+' copie(s)'+(existing?' régénérées':'')+' · « Modifier réseau » pour le changer · Ctrl+Z annule.');
+  }catch(error){history.splice(depth);restore(before);throw error;}
+ }
  const fx=v=>String(Math.round(v*1000)/1000);
  function defaults(kind,src){const b=C.bounds(src),w=b[2]-b[0]||1,h=b[3]-b[1]||1;return {kind,rows:3,cols:4,dx:w*1.5,dy:h*1.5,count:6,fill:360,rotate:true,center:[b[2]+w*1.5,(b[1]+b[3])/2],base:[(b[0]+b[2])/2,(b[1]+b[3])/2],path:null,spacing:0,align:true};}
  function readFrom(d,kind,p){const g=id=>d.querySelector('#'+id)?.value;const q={...p,kind};if(kind==='rect'){q.rows=Math.round(num(g('arr196-rows'),'Lignes'));q.cols=Math.round(num(g('arr196-cols'),'Colonnes'));q.dx=num(g('arr196-dx'),'Espacement X');q.dy=num(g('arr196-dy'),'Espacement Y');if(q.rows<1||q.cols<1||q.rows*q.cols<2||q.rows*q.cols>2500)throw Error('Entre 2 et 2500 éléments.');}else if(kind==='polar'){q.count=Math.round(num(g('arr196-count'),'Nombre'));q.fill=num(g('arr196-fill'),'Angle');q.center=[num(g('arr196-cx'),'Centre X'),num(g('arr196-cy'),'Centre Y')];q.rotate=d.querySelector('#arr196-rotate').checked;if(q.count<2||q.count>1000)throw Error('Entre 2 et 1000 éléments.');if(!q.fill)throw Error('Angle à remplir non nul requis.');}else{q.count=Math.round(num(g('arr196-pcount'),'Nombre'));q.spacing=num(g('arr196-spacing'),'Espacement');q.align=d.querySelector('#arr196-align').checked;if(q.count<2||q.count>1000)throw Error('Entre 2 et 1000 éléments.');if(!q.path)throw Error('Choisissez la trajectoire dans le plan.');}return q;}
@@ -57,7 +75,7 @@
  }
  function openNew(kind){const s=C.selection().filter(id=>!isLocked(entities.get(id)));if(!s.length){status('Réseau : sélectionnez d’abord les objets à répéter.');return;}show(kind,defaults(kind,s),s,null);}
  const draw=drawOverlay;drawOverlay=function(...a){const r=draw.apply(this,a);if(preview&&scene){try{for(const t of placements(preview.p).slice(0,400))C.ghost(preview.src,ctx=>{ctx.translate(t.dx,t.dy);if(t.angle){const c=t.pivot||[preview.p.base[0]+t.dx,preview.p.base[1]+t.dy];ctx.translate(c[0]-t.dx,c[1]-t.dy);ctx.rotate(t.angle*Math.PI/180);ctx.translate(-(c[0]-t.dx),-(c[1]-t.dy));}},.45);if(preview.p.kind==='polar'){const q=screen(preview.p.center);oc.save();oc.strokeStyle='#86caff';oc.lineWidth=2;oc.beginPath();oc.arc(q[0],q[1],6,0,7);oc.moveTo(q[0]-9,q[1]);oc.lineTo(q[0]+9,q[1]);oc.moveTo(q[0],q[1]-9);oc.lineTo(q[0],q[1]+9);oc.stroke();oc.restore();}}catch{}}return r;};
- function edit(){const s=C.selection();const id=s.map(arrayOf).find(Boolean);if(!id){status('Modifier réseau : sélectionnez un élément d’un réseau créé avec « Réseau ».');return;}const a=edits[id].array196;selected=new Set(a.source);show(a.kind,{...a},a.source.filter(x=>entities.has(x)),id);}
+ function edit(){const s=C.selection();const id=Object.keys(edits).find(key=>edits[key]?.array196&&!edits[key].deleted&&s.some(member=>edits[key].array196.copies.includes(member)))||s.map(arrayOf).find(Boolean);if(!id){status('Modifier réseau : sélectionnez un élément d’un réseau créé avec « Réseau ».');return;}const a=edits[id].array196;selected=new Set(a.source);show(a.kind,{...a},a.source,id);}
  const B=C.button,ic={
   rect:'<rect x="3" y="3" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="3" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/><rect x="17" y="3" width="4" height="5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/><rect x="3" y="10" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/><rect x="10" y="10" width="5" height="5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/><rect x="3" y="17" width="5" height="4" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/>',
   polar:'<circle cx="12" cy="12" r="1.6" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="10" y="2" width="4" height="4"/><rect x="18" y="10" width="4" height="4" opacity=".7"/><rect x="10" y="18" width="4" height="4" opacity=".7"/><rect x="2" y="10" width="4" height="4" opacity=".7"/></g>',

@@ -1,0 +1,75 @@
+#new-presentation-dialog {
+ inline-size: min(1040px, calc(100vw - 32px));
+ max-block-size: calc(100vh - 30px);
+ padding: 0;
+ overflow: hidden;
+ color: var(--text, #edf3f7);
+ background: var(--panel, #1b2630);
+ border: 1px solid var(--border, #40596a);
+ border-radius: 12px;
+ box-shadow: 0 18px 64px #0008;
+}
+#new-presentation-dialog::backdrop { background: #080e16b0; }
+#new-presentation-dialog form { margin: 0; padding: 0; max-block-size: calc(100vh - 34px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+#new-presentation-dialog header, #new-presentation-dialog footer {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+ padding: 12px 18px;
+ gap: 8px;
+}
+#new-presentation-dialog header { border-bottom: 1px solid var(--border, #40596a); }
+#new-presentation-dialog h2 { margin: 0; font-size: 19px; }
+#new-presentation-dialog footer { justify-content: flex-end; border-top: 1px solid var(--border, #40596a); }
+#new-presentation-dialog button { min-height: 32px; padding: 4px 9px; }
+#new-presentation-dialog .presentation-grid { display: grid; grid-template-columns: minmax(280px, 310px) minmax(0, 1fr); overflow: auto; min-height: 0; }
+#new-presentation-dialog .presentation-controls { display: grid; align-content: start; gap: 12px; padding: 16px; }
+#new-presentation-dialog .presentation-controls label { display: grid; gap: 4px; margin: 0; }
+#new-presentation-dialog .presentation-controls [hidden] { display: none; }
+#new-presentation-dialog input, #new-presentation-dialog select { min-width: 0; width: 100%; box-sizing: border-box; }
+#new-presentation-dialog .presentation-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; }
+#new-presentation-dialog fieldset { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border, #40596a); border-radius: 6px; }
+#new-presentation-dialog .presentation-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#presentation-pick { grid-column: 1 / -1; grid-row: 1; }
+#new-presentation-dialog .presentation-actions [aria-pressed=true] { border-color: #79c5d6; background: #26414d; }
+#new-presentation-dialog output { display: block; font-size: 12px; color: var(--muted, #b9cbd5); }
+#presentation-frame-status { margin-top: 7px; }
+#presentation-check:empty { display: none; }
+#presentation-sheets { display: grid; gap: 5px; margin: 8px 0; max-height: 8rem; overflow: auto; }
+#new-presentation-dialog #presentation-sheets label { display: flex; gap: 6px; align-items: center; }
+#new-presentation-dialog #presentation-sheets input { width: auto; }
+#new-presentation-dialog .presentation-preview { background: #101820; display: grid; grid-template-rows: auto 1fr; align-items: center; gap: 12px; padding: 14px; min-height: 250px; }
+#new-presentation-dialog .presentation-preview img { width: 100%; height: clamp(180px, 48vh, 520px); object-fit: contain; }
+@media (max-width: 670px) {
+ #new-presentation-dialog .presentation-grid { grid-template-columns: 1fr; }
+ #new-presentation-dialog .presentation-preview { min-height: 160px; }
+ #new-presentation-dialog .presentation-preview img { height: 240px; }
+}
+
+#new-presentation-dialog .presentation-preview img { cursor: grab; touch-action: none; }
+#new-presentation-dialog .presentation-preview img:active { cursor: grabbing; }
+
+#new-presentation-dialog footer { position: sticky; bottom: 0; z-index: 1; background: var(--panel, #1b2630); }
+#presentation-sheets > div { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 4px; }
+#new-presentation-dialog #presentation-sheets button { min-height: 24px; padding: 0 6px; }
+
+#new-presentation-dialog .presentation-preview-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#presentation-paper-size { color: var(--muted, #b9cbd5); font-size: 12px; white-space: nowrap; }
+#presentation-check.presentation-warning { color: #ffce85; }
+#new-presentation-dialog { padding: 0 !important; }
+#new-presentation-dialog footer {
+ position: static !important;
+ margin: 0 !important;
+ min-height: 56px;
+ box-sizing: border-box;
+ padding: 10px 18px !important;
+}
+#new-presentation-dialog { overflow: hidden !important; }
+#new-presentation-dialog header { padding: 12px 18px !important; margin: 0 !important; }
+#new-presentation-dialog .presentation-grid { overflow-x: hidden; overflow-y: auto; }
+#new-presentation-dialog .presentation-controls { min-width: 0; grid-template-columns: minmax(0,1fr); }
+#new-presentation-dialog .presentation-controls > * { min-width: 0; }
+#new-presentation-dialog .presentation-pair,
+#new-presentation-dialog .presentation-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+#new-presentation-dialog .presentation-pair button,
+#new-presentation-dialog .presentation-actions button { min-width: 0; white-space: normal; }

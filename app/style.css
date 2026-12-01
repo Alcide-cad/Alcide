@@ -26,3 +26,73 @@ aside{width:330px}.layer-actions{display:flex;flex-wrap:wrap;gap:5px;margin:8px 
 #preferences-dialog{width:760px;max-width:calc(100vw - 32px);padding:22px;max-height:88vh}#preferences-dialog>h2{margin:0 0 14px;font-size:20px}#preferences-dialog .preferences-tabs{display:flex;min-height:0;gap:6px;padding:0 0 12px}#preferences-dialog .preferences-tabs button{min-height:34px;padding:6px 12px;font-size:13px}#preferences-dialog .shortcut-hint{font-size:12px;line-height:1.5;color:var(--muted);margin:0 0 12px}.shortcut-toolbar{display:flex;align-items:center;gap:12px;margin-bottom:14px}.shortcut-toolbar input{flex:1;min-width:0;height:35px}.shortcut-toolbar span{color:var(--muted);font-size:12px;white-space:nowrap}#preferences-dialog .shortcut-list{display:block;max-height:48vh;overflow:auto;border:1px solid var(--border);border-radius:7px;margin-bottom:16px;padding:0 10px;scrollbar-gutter:stable}#preferences-dialog .shortcut-list h3{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--accent);margin:14px 0 5px}#preferences-dialog .shortcut-row{display:grid;grid-template-columns:minmax(0,1fr) 160px;align-items:center;gap:16px;min-height:40px;border-bottom:1px solid #ffffff0b;padding:4px 6px;font-size:13px}#preferences-dialog .shortcut-row:hover{background:#ffffff05}#preferences-dialog .shortcut-row>span{overflow-wrap:anywhere}#preferences-dialog .shortcut-row input{width:100%;height:31px;padding:4px 9px;font:12px Consolas,monospace;text-align:center;border-radius:5px}#preferences-dialog .shortcut-row input:focus{border-color:var(--accent);outline:2px solid #a9df8033;outline-offset:1px}#preferences-dialog .shortcut-row input::placeholder{font:11px 'Segoe UI',sans-serif;color:#7e909f}#preferences-dialog .shortcut-list>section:last-child{padding-bottom:12px}@media(max-width:550px){#preferences-dialog{padding:16px}#preferences-dialog .shortcut-row{grid-template-columns:minmax(0,1fr) 125px;gap:8px}.shortcut-toolbar{flex-wrap:wrap}.shortcut-toolbar input{flex-basis:100%}}
 
 .default-reader-settings h3{margin:8px 0;font-size:16px}.default-reader-settings p{line-height:1.6;max-width:600px}.default-reader-types{display:flex;gap:8px;margin:14px 0 20px}.default-reader-types span{padding:5px 12px;border:1px solid var(--border);border-radius:5px;font:13px Consolas,monospace;color:var(--accent)}.default-reader-settings .muted{font-size:12px;color:var(--muted)}
+
+#allplan-folder-progress {
+ position: absolute;
+ top: 18px;
+ left: 50%;
+ transform: translateX(-50%);
+ width: min(410px, calc(100% - 28px));
+ box-sizing: border-box;
+ z-index: 20;
+ padding: 14px;
+ color: #eff7fc;
+ background: linear-gradient(145deg, #223643, #17232e 72%);
+ border: 1px solid #405969;
+ border-radius: 14px;
+ box-shadow: 0 12px 30px #050a1180;
+ font-size: 13px;
+ pointer-events: none;
+}
+.allplan-progress-header {
+ display: grid;
+ grid-template-columns: 34px minmax(0, 1fr) auto;
+ align-items: center;
+ gap: 10px;
+}
+.allplan-progress-icon {
+ display: grid;
+ place-items: center;
+ width: 34px;
+ height: 34px;
+ border-radius: 10px;
+ color: #a4efdd;
+ background: #25474b;
+}
+.allplan-progress-icon span {
+ width: 16px;
+ height: 14px;
+ box-sizing: border-box;
+ border: 1.5px solid currentColor;
+ border-radius: 2px;
+ background:
+  linear-gradient(currentColor, currentColor) 52% 0 / 1px 60% no-repeat,
+  linear-gradient(currentColor, currentColor) 100% 60% / 48% 1px no-repeat,
+  linear-gradient(currentColor, currentColor) 0 46% / 30% 1px no-repeat;
+}
+#allplan-progress-count {
+ padding: 3px 7px;
+ border-radius: 6px;
+ color: #bff4e7;
+ background: #29444b;
+ font-variant-numeric: tabular-nums;
+}
+#allplan-progress-detail {
+ margin: 9px 0 10px;
+ color: #bdcfdb;
+ overflow-wrap: anywhere;
+}
+#allplan-folder-progress progress {
+ display: block;
+ appearance: none;
+ width: 100%;
+ height: 6px;
+ border: 0;
+ border-radius: 8px;
+ overflow: hidden;
+}
+#allplan-folder-progress progress::-webkit-progress-bar { background: #384c5a; }
+#allplan-folder-progress progress::-webkit-progress-value {
+ background: linear-gradient(90deg, #52bac9, #a2e9ca);
+ border-radius: 8px;
+}

@@ -1,5 +1,5 @@
-﻿#ifndef AppVersion
-#define AppVersion "1.1.30"
+#ifndef AppVersion
+#define AppVersion "1.1.56"
 #endif
 #ifndef OutDir
 #define OutDir SourcePath + "..\dist"
@@ -122,6 +122,7 @@ begin
   WizardForm.RunList.Offset := ScaleX(12);
   WizardForm.RunList.MinItemHeight := ScaleY(28);
 end;
+
 
 
 

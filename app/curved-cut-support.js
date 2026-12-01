@@ -6,7 +6,9 @@
  function info(e,boundary=false){if(!e||!['LINE','LWPOLYLINE','ARC','CIRCLE'].includes(e.type)||e.rebar||e.annotation||e.dimension||edits[e.id]?.props?.fillOnly||!boundary&&isLocked(e))throw Error('Choisissez un contour géométrique modifiable.');let segments=[],closed=false;
  if(e.type==='CIRCLE'){const [c,p]=cadCirclePoints(e);segments=[arc(c,cadDistance(c,p),0,tau)];closed=true;}
  else if(e.type==='ARC'){const delta=[edits[e.id]?.dx||0,edits[e.id]?.dy||0],ps=editableVertices(e).map(p=>p.map((v,i)=>v+delta[i])),[c,a,b]=ps,r=cadDistance(c,a),angle=Math.atan2(a[1]-c[1],a[0]-c[0]);segments=[arc(c,r,angle,mod(Math.atan2(b[1]-c[1],b[0]-c[0])-angle))];}
- else{const ps=cadVertices(e),edit=edits[e.id]||{},bulges=edit.geometry?.bulges||edit.drawing?.bulges||e.shape?.[1]?.map?.(p=>p[2]||0)||[];closed=cadClosed(e);for(let i=0;i<ps.length-1+(closed?1:0);i++){const a=ps[i],b=ps[(i+1)%ps.length],B=bulges[i]||0,L=cadDistance(a,b);if(L<eps)continue;if(Math.abs(B)<eps)segments.push({kind:'line',a,b,length:L});else{const span=4*Math.atan(B),d=L/2/Math.tan(span/2),c=[(a[0]+b[0])/2-(b[1]-a[1])/L*d,(a[1]+b[1])/2+(b[0]-a[0])/L*d];segments.push(arc(c,cadDistance(c,a),Math.atan2(a[1]-c[1],a[0]-c[0]),span));}}}
+ else{const edit=edits[e.id]||{},ps=e.hasBulge
+  ? (edit.geometry?.points||e.originalSnap||e.snap).map(([x,y])=>[x+(edit.dx||0),y+(edit.dy||0)])
+  : straightContourGeometry.vertices(e),bulges=edit.geometry?.bulges||edit.drawing?.bulges||e.shape?.[1]?.map?.(p=>p[2]||0)||[];closed=cadClosed(e);for(let i=0;i<ps.length-1+(closed?1:0);i++){const a=ps[i],b=ps[(i+1)%ps.length],B=bulges[i]||0,L=cadDistance(a,b);if(L<eps)continue;if(Math.abs(B)<eps)segments.push({kind:'line',a,b,length:L});else{const span=4*Math.atan(B),d=L/2/Math.tan(span/2),c=[(a[0]+b[0])/2-(b[1]-a[1])/L*d,(a[1]+b[1])/2+(b[0]-a[0])/L*d];segments.push(arc(c,cadDistance(c,a),Math.atan2(a[1]-c[1],a[0]-c[0]),span));}}}
  let total=0;for(const s of segments){s.offset=total;total+=s.length;}if(!(total>eps))throw Error('Contour de longueur nulle.');return {segments,total,closed,curved:segments.some(s=>s.kind==='arc')};}
  function parameter(s,p){if(s.kind==='line'){const dx=s.b[0]-s.a[0],dy=s.b[1]-s.a[1];return ((p[0]-s.a[0])*dx+(p[1]-s.a[1])*dy)/(s.length*s.length);}const a=Math.atan2(p[1]-s.c[1],p[0]-s.c[0]);return (s.span>0?mod(a-s.a):mod(s.a-a))/Math.abs(s.span);}
  function project(I,p){let best=null;for(const s of I.segments){let t=parameter(s,p);if(s.kind==='arc'&&t>1){const A=point(s,0),B=point(s,1);t=cadDistance(p,A)<cadDistance(p,B)?0:1;}t=Math.max(0,Math.min(1,t));const q=point(s,t),distance=cadDistance(p,q);if(!best||distance<best.distance)best={point:q,distance,at:s.offset+t*s.length};}return best;}
@@ -27,8 +29,26 @@
  for(let i=0;i<I.segments.length;i++)for(let j=i+2;j<I.segments.length;j++){if(I.closed&&i===0&&j===I.segments.length-1)continue;const a=I.segments[i],b=I.segments[j];for(const q of intersections(a,b)){add(a.offset+Math.max(0,Math.min(1,parameter(a,q)))*a.length);add(b.offset+Math.max(0,Math.min(1,parameter(b,q)))*b.length);}}
  hits.sort((a,b)=>a-b);if(!hits.length||I.closed&&hits.length<2||hits.some(t=>Math.abs(t-click.at)*view.s<3))return null;let lo=hits.filter(t=>t<click.at).at(-1),hi=hits.find(t=>t>click.at);if(I.closed){lo??=hits.at(-1)-I.total;hi??=hits[0]+I.total;if(lo<0){lo+=I.total;hi+=I.total;}}else{if(!ends&&(lo===undefined||hi===undefined))return null;lo??=0;hi??=I.total;}
  const r=range(I,lo,hi);if(!I.curved)return {paths:r.curvePaths.map(sample),removed:r.removed};return r;}
- function pick(pixel){const p=world(pixel),r=12/view.s;let best=null,d=r;for(const e of query([p[0]-r,p[1]-r,p[0]+r,p[1]+r])){if(!visible(e))continue;try{const P=project(info(e),p);if(P.distance<d){d=P.distance;best=e;}}catch{}}return best;}
+ function pick(pixel){
+  const p=world(pixel),r=12/view.s;
+  let best=null,d=Infinity;
+  for(const e of query([p[0]-r,p[1]-r,p[0]+r,p[1]+r])){
+   if(!visible(e))continue;
+   try{
+    const projection=project(info(e),p);
+    if(projection.distance<d && projection.distance<r+(e.nativePolylineWidth||0)/2){
+     d=projection.distance;best=e;
+    }
+   }catch{}
+  }
+  return best;
+ }
  function create(ss,props){if(ss.length===1&&ss[0].kind==='arc'){const s=ss[0],A=point(s,0),B=point(s,1);return cadNewDrawing('ARC',[s.c,...(s.span>0?[A,B]:[B,A])],props,false);}const points=ss.map(s=>point(s,0));points.push(point(ss.at(-1),1));const id=cadNewDrawing(points.length===2?'LINE':'LWPOLYLINE',points,props,false);if(ss.some(s=>s.kind==='arc'))edits[id].drawing.bulges=[...ss.map(s=>s.kind==='arc'?Math.tan(s.span/4):0),0];return id;}
- function apply(e,r){if(!r.curvePaths)return base.apply(e,r);const before=snapshot();try{const I=info(e),props=cadProps(e);if(I.closed&&props.filled){const ring=sample(I.segments);if(cadDistance(ring[0],ring.at(-1))<eps)ring.pop();cadNewDrawing('LWPOLYLINE',ring,{...props,fillOnly:true,fillReference:ring,fillTransparency:shapeFillTransparency(e),fillTransparencyByLayer:false},true);}edits[e.id]={...edits[e.id],deleted:true};const ids=r.curvePaths.filter(ss=>ss.length).map(ss=>create(ss,{...props,filled:false}));selected=new Set(ids);commit(before);}catch(ex){restore(before);throw ex;}}
+ function apply(e,r){if(!r.curvePaths)return base.apply(e,r);const before=snapshot();try{const I=info(e),props=cadProps(e);if(I.closed&&props.filled){const ring=sample(I.segments);if(cadDistance(ring[0],ring.at(-1))<eps)ring.pop();cadNewDrawing('LWPOLYLINE',ring,{...props,fillOnly:true,fillReference:ring,fillTransparency:shapeFillTransparency(e),fillTransparencyByLayer:false},true);}edits[e.id]={...edits[e.id],deleted:true};const elevation=edits[e.id]?.drawing?.planeElevation??e.planeElevation;
+ const ids=r.curvePaths.filter(ss=>ss.length).map(ss=>{
+  const id=create(ss,{...props,filled:false});
+  if(elevation!==undefined)edits[id].drawing.planeElevation=elevation;
+  return id;
+ });selected=new Set(ids);commit(before);}catch(ex){restore(before);throw ex;}}
  CutPortion.info=e=>{const I=info(e);return I.curved?I:base.info(e);};CutPortion.project=(I,p)=>I.segments?project(I,p):base.project(I,p);Object.assign(CutPortion,{split,bounded,pick,apply});
 })();

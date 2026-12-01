@@ -163,9 +163,10 @@ def _add_insert(engine,doc,spec):
     if not name:raise ValueError('Nom de bloc requis.')
     src=_block_source(engine,spec);_import_block(src,doc,name)
     layer=spec.get('layer') or '0';_ensure_layer(doc,layer,engine.DOC)
-    sx=_num(spec.get('scale',1),'Échelle');sy=_num(spec.get('scaleY',sx),'Échelle')
-    if sx==0 or sy==0:raise ValueError('Échelle non nulle requise.')
-    ins=doc.modelspace().add_blockref(name,_pt(spec['at']),dxfattribs={'layer':layer,'xscale':sx,'yscale':sy,'rotation':_num(spec.get('rotation',0),'Rotation')})
+    sx=_num(spec.get('scale',1),'Échelle');sy=_num(spec.get('scaleY',sx),'Échelle');sz=_num(spec.get('scaleZ',1),'Échelle Z')
+    if sx==0 or sy==0 or sz==0:raise ValueError('Échelle non nulle requise.')
+    x,y=_pt(spec['at']);z=_num(spec.get('elevation',0),'Altitude')
+    ins=doc.modelspace().add_blockref(name,(x,y,z),dxfattribs={'layer':layer,'xscale':sx,'yscale':sy,'zscale':sz,'rotation':_num(spec.get('rotation',0),'Rotation')})
     values={str(k):str(v) for k,v in (spec.get('attribs') or {}).items()}
     block=doc.blocks.get(name)
     if any(e.dxftype()=='ATTDEF' for e in block):ins.add_auto_attribs(values)
@@ -377,7 +378,7 @@ def attedit(engine,r):
     engine.require_doc(full=True);e=engine.DOC.entitydb.get(r.get('handle',''))
     if e is None or e.dxftype()!='INSERT':raise ValueError('Bloc introuvable.')
     values={a.dxf.tag:a.dxf.text for a in e.attribs};values.update({str(k):str(v) for k,v in (r.get('values') or {}).items()})
-    spec={'kind':'insert','block':e.dxf.name,'source':'doc','at':r.get('at') or list(e.dxf.insert)[:2],'scale':e.dxf.get('xscale',1),'scaleY':e.dxf.get('yscale',1),'rotation':float(e.dxf.get('rotation',0))+float(r.get('rotation',0) or 0),'layer':r.get('layer') or e.dxf.layer,'attribs':values}
+    spec={'kind':'insert','block':e.dxf.name,'source':'doc','at':r.get('at') or list(e.dxf.insert)[:2],'scale':e.dxf.get('xscale',1),'scaleY':e.dxf.get('yscale',1),'scaleZ':e.dxf.get('zscale',1),'elevation':e.dxf.insert.z,'rotation':float(e.dxf.get('rotation',0))+float(r.get('rotation',0) or 0),'layer':r.get('layer') or e.dxf.layer,'attribs':values}
     doc=_snippet(engine);ins=_add_insert(engine,doc,spec)
     return _result(engine,doc,{'handles':[ins.dxf.handle],'spec':spec})
 

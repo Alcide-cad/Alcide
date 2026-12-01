@@ -7,7 +7,7 @@
  function make(id,label,icon,tip){const b=document.createElement('button');b.id=id;b.type='button';b.className='ribbon-button uniform-tool ui-button ribbon-featured ribbon104-captioned';b.innerHTML=icon+'<span class="tool-label"></span>';b.lastChild.textContent=label;b.setAttribute('aria-label',label);b.title=tip;b.dataset.fullTooltip=tip;return b;}
  const cleaner = make('allplan-folder-cleaner','Nettoyeur de fond de plans',
   svg('<path d="M3 7h6l2 2h10v10H3z M6 14h4v3 M13 12v5h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>'),
-  'Choisir un dossier de DWG architecte et générer les fonds Allplan avec les impacts');
+  'Nettoyer un DWG ou générer les fonds Allplan et les impacts à partir d’un dossier');
  cleaner.onclick = () => window.alcide.generateAllplanFolder(activeId).catch(error => status(error.message));
  const group = document.createElement('div');
  group.className = 'ribbon-group';
