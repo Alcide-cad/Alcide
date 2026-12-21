@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="112" viewBox="0 0 680 112">
+<title>Télécharger ALCIDE Bureau 1.2.0 pour Windows 64 bits</title>
+<defs>
+<linearGradient id="miami" x2="1" y2=".23"><stop stop-color="#ffcc82"/><stop offset=".37" stop-color="#ff937d"/><stop offset=".72" stop-color="#fa83bd"/><stop offset="1" stop-color="#bb9bff"/></linearGradient>
+<linearGradient id="glass" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".36"/><stop offset=".52" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#432256" opacity=".13"/></pattern>
+</defs>
+<rect x="1" y="1" width="678" height="110" rx="23" fill="url(#miami)"/>
+<rect x="2" y="2" width="676" height="108" rx="22" fill="url(#glass)" stroke="#fff" stroke-opacity=".44"/>
+<rect x="1" y="1" width="678" height="110" rx="23" fill="url(#grid)"/>
+<g fill="#19132e" font-family="Arial,Helvetica,sans-serif">
+<g transform="translate(55 56)" stroke="#19132e" stroke-width="2.6" stroke-linejoin="round"><path fill="#fff" fill-opacity=".4" d="M0-32 29-16 0 0-29-16Z"/><path fill-opacity=".12" d="M-29-16 0 0V32L-29 16Z"/><path fill-opacity=".32" d="M29-16 0 0V32L29 16Z"/></g>
+<text x="109" y="42" font-size="16" letter-spacing="2.4" font-weight="700">TÉLÉCHARGER · WINDOWS 64 BITS</text>
+<text x="107" y="82" font-size="36" font-weight="800">ALCIDE Bureau 1.2.0</text>
+<circle cx="620" cy="56" r="34"/>
+<path d="M620 39v23m-10-10 10 10 10-10m-24 13v6h28v-6" fill="none" stroke="#ffc3cb" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g></svg>
