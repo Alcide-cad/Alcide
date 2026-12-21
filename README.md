@@ -2,6 +2,8 @@
 
 > **Vous utilisez ALCIDE 1.1.61 ? Passez à ALCIDE Bureau 1.2.0.**
 >
+> [![Télécharger ALCIDE Bureau 1.2.0 pour Windows 64 bits](https://raw.githubusercontent.com/Alcide-cad/Alcide/a3270f3689765035861a7b8197206c871b164397/docs/alcide-bureau-120.svg)](https://github.com/Alcide-cad/ALCIDE-Bureau/releases/download/v1.2.0/Installer-ALCIDE-Bureau-1.2.0-Compte.exe)
+>
 > [**Télécharger la 1.2.0 pour Windows 64 bits**](https://github.com/Alcide-cad/ALCIDE-Bureau/releases/download/v1.2.0/Installer-ALCIDE-Bureau-1.2.0-Compte.exe) · [Nouveau dépôt et guide de migration](https://github.com/Alcide-cad/ALCIDE-Bureau) · [Ouvrir ALCIDE Web](https://alcide.scherer-be.fr/alcide-beta/)
 >
 > La 1.2.0 s’installe à côté de la 1.1.61. Dans le menu Démarrer, choisissez **ALCIDE Bureau 1.2.0 Compte**.
