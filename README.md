@@ -1,9 +1,21 @@
 # ALCIDE
 
+> **Vous utilisez ALCIDE 1.1.61 ? Passez à ALCIDE Bureau 1.2.0.**
+>
+> [**Télécharger la 1.2.0 pour Windows 64 bits**](https://github.com/Alcide-cad/ALCIDE-Bureau/releases/download/v1.2.0/Installer-ALCIDE-Bureau-1.2.0-Compte.exe) · [Nouveau dépôt et guide de migration](https://github.com/Alcide-cad/ALCIDE-Bureau) · [Ouvrir ALCIDE Web](https://alcide.scherer-be.fr/alcide-beta/)
+>
+> La 1.2.0 s’installe à côté de la 1.1.61. Dans le menu Démarrer, choisissez **ALCIDE Bureau 1.2.0 Compte**.
+>
+> La visionneuse DWG reste gratuite sans compte sur Windows. Pour modifier et enregistrer vos plans, connectez-vous à votre compte ALCIDE. Les **14 jours d’essai sans carte bancaire** sont communs à Windows et au Web. Ensuite, l’édition nécessite un abonnement actif.
+
+**EN** — [Upgrade to ALCIDE Desktop 1.2.0](https://github.com/Alcide-cad/ALCIDE-Bureau) or [open ALCIDE Web](https://alcide.scherer-be.fr/alcide-beta/). The Windows DWG viewer is free. Editing requires sign-in and a subscription after the shared 14-day trial.
+
+## ALCIDE 1.1.61
+
 **FR** — ALCIDE est un logiciel de dessin 2D pour Windows, compatible avec les fichiers `.dwg` / `.dxf`, avec des outils dédiés au ferraillage (armatures, treillis soudés, calepinage).
 **EN** — ALCIDE is a 2D CAD application for Windows, compatible with `.dwg` / `.dxf` files, with dedicated rebar tools (bars, welded mesh, layout).
 
-## Téléchargement / Download
+## Anciennes versions / Previous releases
 Voir / see [Releases](https://github.com/Alcide-cad/Alcide/releases).
 
 ### Windows SmartScreen
